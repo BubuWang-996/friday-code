@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" alt="Friday" width="72" />
 </p>
 
-<h1 align="center">Friday</h1>
+<h1 align="center">Friday Code</h1>
 
 <p align="center">
   <strong>One app for all your coding agents.</strong><br/>
