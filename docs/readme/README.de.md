@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Die Open-Source-Alternative zu Devin.</strong><br/>
-  Gib ihm eine Aufgabe. Es plant die Arbeit, verteilt sie auf Claude Code, Codex und 20 weitere Coding-Agents, prüft das Ergebnis und macht weiter, bis alles fertig ist. Kostenlos, auf deinem eigenen Rechner, mit den Abos, die du schon bezahlst.
+  Friday ist dein persönlicher KI-Engineer. Gib ihm eine Aufgabe. Es plant die Arbeit, verteilt sie auf Claude Code, Codex und 20 weitere Coding-Agents, prüft das Ergebnis und macht weiter, bis alles fertig ist. Kostenlos, auf deinem eigenen Rechner, mit den Abos, die du schon bezahlst.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <b>Deutsch</b> · <a href="README.ru.md">Русский</a></sub></p>
@@ -60,9 +60,9 @@ Und wenn einem Agent das Kontingent ausgeht, übernimmt ein anderer seine Aufgab
 </tr>
 </table>
 
-### Gib ihm die ganze Aufgabe
+### Dein persönlicher KI-Engineer
 
-Jedes Projekt hat einen Captain: einen Agent, der die anderen Agents für dich steuert. Sag dem Captain eines Projekts, was du willst. Er schreibt einen Plan, setzt auf jeden Schritt einen Agent an und hält die Arbeit bis zum Ende in Gang: Er beantwortet die Fragen seiner Agents oder fragt dich, versucht es erneut oder schreibt den Plan um, wenn ein Schritt scheitert, führt die Teile zusammen, prüft sie und sagt dir dann, was sich geändert hat. Jeder Agent arbeitet in seiner eigenen Kopie deines Projekts, also landet nichts in deinem Ordner, bevor es geprüft ist.
+Friday arbeitet wie dein eigener KI-Engineer, einer pro Projekt (in der App heißt er Captain). Sag dem Captain eines Projekts, was du willst. Er schreibt einen Plan, setzt auf jeden Schritt einen Agent an und hält die Arbeit bis zum Ende in Gang: Er beantwortet die Fragen seiner Agents oder fragt dich, versucht es erneut oder schreibt den Plan um, wenn ein Schritt scheitert, führt die Teile zusammen, prüft sie und sagt dir dann, was sich geändert hat. Jeder Agent arbeitet in seiner eigenen Kopie deines Projekts, also landet nichts in deinem Ordner, bevor es geprüft ist.
 
 - **Du bestimmst, wie weit er geht:** Ask first, Ask before bringing in oder Run to ready. Ist ein Ziel erreicht, lässt er die Arbeit in deinem Ordner, committet auf einen Branch, pusht oder öffnet einen Pull Request. Er merged nie für dich.
 - **Abends ein Ziel setzen, morgens den Bericht lesen.** Er schreibt zuerst auf, was fertig bedeutet, arbeitet in Runden, bis jedes Kriterium erfüllt ist, und führt die Prüfung jedes Kriteriums selbst aus. Ein Kriterium ohne Nachweis wird nie als fertig angezeigt.

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>The open-source alternative to Devin.</strong><br/>
-  Give it a task. It plans the work, splits it across Claude Code, Codex and 20 more coding agents, checks the result, and keeps going until it's done. Free, on your own computer, with the subscriptions you already pay for.
+  Friday is your personal AI engineer. Give it a task. It plans the work, splits it across Claude Code, Codex and 20 more coding agents, checks the result, and keeps going until it's done. Free, on your own computer, with the subscriptions you already pay for.
 </p>
 
 <p align="center"><sub><b>English</b> · <a href="docs/readme/README.zh-CN.md">简体中文</a> · <a href="docs/readme/README.zh-TW.md">繁體中文</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.ko.md">한국어</a> · <a href="docs/readme/README.vi.md">Tiếng Việt</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.pt-BR.md">Português</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.ru.md">Русский</a></sub></p>
@@ -60,9 +60,9 @@ And when one agent runs out of usage, another picks up its task with a record of
 </tr>
 </table>
 
-### Give it the whole task
+### Your personal AI engineer
 
-Each project has a Captain: an agent that runs the other agents for you. Tell it what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
+Friday works like your own AI engineer, one for each project (in the app it's the project's Captain). Tell it what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
 
 - **You choose how far it goes:** Ask first, Ask before bringing in, or Run to ready. When a goal is done it leaves the work in your folder, commits to a branch, pushes, or opens a pull request. It never merges for you.
 - **Set a goal at night, read the report in the morning.** It writes down what done means first, works in rounds until every criterion is met, and runs each criterion's check itself. A criterion with no proof never shows as done.
@@ -81,7 +81,7 @@ Your editor, terminal and extensions, with every agent's chat beside them. Edit 
 1. **Sign in to one coding tool** you already use, for example `claude auth login` or `codex login`.
 2. **Install Friday** with a download link above, or run `npx github:splashxmoon/friday-code` with Node.js 22.
 3. **Open it.** Friday lists the coding tools it found on your computer.
-4. **Start a session** in your repo and give it a job, or tell the project's Captain the goal and let it run a crew.
+4. **Start a session** in your repo and give it a job, or give Friday the whole task and let it run your agents.
 5. **Review what changed** and keep what you like.
 
 One agent is enough to start. Add a second when you want them to split the work.
@@ -291,7 +291,7 @@ Friday is free and MIT licensed. The work runs on each tool's own plan and sign-
 Its task goes to the agent best placed to finish it, with a record of what the first did and changed, so the work keeps going.
 
 **Can it run my agents while I'm not there?**
-Yes. Give a project's Captain a goal and it runs a crew until every criterion is met and checked, with a report waiting for you. An automation starts a coding tool on a schedule, from a webhook, when another session finishes, or on a GitHub event, and opens a pull request for you to review. Friday has to be running for either; to keep going while your laptop sleeps, run Friday on another machine of yours (Settings › Other computers).
+Yes. Give Friday a goal and it runs your agents until every criterion is met and checked, with a report waiting for you. An automation starts a coding tool on a schedule, from a webhook, when another session finishes, or on a GitHub event, and opens a pull request for you to review. Friday has to be running for either; to keep going while your laptop sleeps, run Friday on another machine of yours (Settings › Other computers).
 
 **Does my code leave my computer?**
 Not through Friday. It runs on `127.0.0.1` with no account; your coding tools talk to their own providers as they always do. The only things Friday sends us are the anonymous usage counts under [Privacy](#privacy), which never include code, and you can turn them off.
