@@ -12,12 +12,14 @@ test("a source that answers in time is its answer; a slow one's last answer stan
 
   // Never answered before and slow: nothing to show yet, and no waiting past the budget.
   const t0 = Date.now();
-  assert.equal(await within("t-slow", () => wait(150).then(() => "first"), 30, "none"), "none");
-  assert.ok(Date.now() - t0 < 120, "it didn't wait for the slow source");
-  await wait(200);
+  // The slow source takes 600 ms and the budget is 30: well under 600 shows it didn't wait, with room for a busy CI machine's timers
+  // (120 ms was missed on Mac CI, 2026-11-29).
+  assert.equal(await within("t-slow", () => wait(600).then(() => "first"), 30, "none"), "none");
+  assert.ok(Date.now() - t0 < 400, "it didn't wait for the slow source");
+  await wait(800);
   // Slow again: the answer that came in behind the last ask stands in for this one.
-  assert.equal(await within("t-slow", () => wait(150).then(() => "second"), 30, "none"), "first");
-  await wait(200);
+  assert.equal(await within("t-slow", () => wait(600).then(() => "second"), 30, "none"), "first");
+  await wait(800);
   assert.equal(await within("t-slow", async () => "third", 30, "none"), "third");
 });
 

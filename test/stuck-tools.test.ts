@@ -2,12 +2,16 @@
 // are stable and not getting hung up or stuck"). In his CRM session two agents testing their own app's pages waited 19 and 4 minutes
 // on a browser click and a read that never came back, and a wake and a hold handed to one of them went unread meanwhile.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { AgentMesh } from "../src/agent-mesh.js";
 import { browserCall, setBrowserDriver, type BrowserAsk } from "../src/browser-driver.js";
 
 const quick = { other: 60, open: 60, screenshot: 60 };
 const never = () => new Promise<never>(() => {});
+// The deadline's timer is unref'd (it must never keep Friday running), so while a test waits on a page that never answers, nothing
+// else may hold the event loop open and node:test cancels the wait as "still pending" (Windows and Mac CI, 2026-11-29). Hold it here.
+const alive = setInterval(() => {}, 60_000);
+after(() => clearInterval(alive));
 
 test("a page that never answers: the agent hears so in time, the driver puts its page right, and the agent's next action still runs", async () => {
   const wedged: string[] = [];

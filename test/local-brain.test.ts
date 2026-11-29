@@ -45,7 +45,7 @@ test("on this computer, a run that began with a correction is read by its own co
   t.after(async () => {
     await app.close();
     await kv.close();
-    await rm(home, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); // Windows holds a file a moment after close
     for (const [k, v] of [["FRIDAY_CLAUDE_BIN", had.bin], ["FAKE_ASK_LOG", had.log]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
   });
   const call = async <T,>(p: string, method = "GET", json?: unknown): Promise<T> => {
