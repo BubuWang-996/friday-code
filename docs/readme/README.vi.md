@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Một ứng dụng cho mọi agent lập trình của bạn.</strong><br/>
-  Claude Code, Codex, Cursor và 19 công cụ khác, chạy trên các gói đăng ký bạn đang trả tiền. Chạy chúng song song, hoặc giao cho chúng một việc: chúng tự chia việc, review công việc của nhau, và tiếp quản khi một agent hết lượt dùng. Miễn phí, mã nguồn mở, chạy trên máy tính của bạn.
+  <strong>Lựa chọn mã nguồn mở thay cho Devin.</strong><br/>
+  Giao mục tiêu cho một Captain, nó sẽ điều các agent làm việc đến khi xong và được kiểm tra. Claude Code, Codex, Cursor và 19 công cụ khác, chạy trên các gói đăng ký bạn đang trả tiền. Chạy chúng song song, hoặc giao cho chúng một việc: chúng tự chia việc, review công việc của nhau, và tiếp quản khi một agent hết lượt dùng. Miễn phí, mã nguồn mở, chạy trên máy tính của bạn.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Tiếng Việt</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,6 +61,14 @@ Khi một agent hết lượt dùng, agent khác sẽ nhận task của nó, kè
 </tr>
 </table>
 
+### Captains
+
+Nói với Captain của một dự án điều bạn muốn. Nó viết một kế hoạch, giao mỗi bước cho một agent và giữ cho công việc chạy đến cuối: trả lời câu hỏi của các agent hoặc hỏi bạn, thử lại hoặc viết lại kế hoạch khi một bước thất bại, ghép các phần lại, kiểm tra chúng, rồi cho bạn biết những gì đã thay đổi. Mỗi agent làm trên bản sao riêng của dự án, nên không có gì vào thư mục của bạn cho đến khi đã được kiểm tra.
+
+- **Bạn chọn nó đi xa đến đâu:** Ask first, Ask before bringing in, hoặc Run to ready. Khi xong một mục tiêu, nó để công việc trong thư mục của bạn, commit vào một branch, push, hoặc mở một pull request. Nó không bao giờ merge thay bạn.
+- **Đặt mục tiêu buổi tối, đọc báo cáo buổi sáng.** Trước tiên nó ghi ra thế nào là xong, làm theo từng vòng cho đến khi mọi tiêu chí đều đạt, và tự chạy phần kiểm tra của từng tiêu chí. Một tiêu chí không có bằng chứng sẽ không bao giờ hiện là xong.
+- **Chuyên gia, không phải "Coder 2":** kiến trúc sư, kỹ sư frontend, backend, bảo mật, test và QA, người review code và nhiều vai khác, mỗi vai có bản hướng dẫn riêng. Các bước rủi ro được thử hai lần trên hai công cụ khác nhau và một reviewer giữ lại bản tốt hơn.
+
 ### Friday IDE
 
 Trình soạn thảo, terminal và extension của bạn, với chat của mọi agent ngay bên cạnh. Sửa tại chỗ với ⌘K, cho hai hoặc ba công cụ lập trình chạy đua trên cùng một yêu cầu rồi giữ kết quả tốt nhất, và nhận một lượt tự review trước khi mở pull request.
@@ -74,7 +82,7 @@ Trình soạn thảo, terminal và extension của bạn, với chat của mọi
 1. **Đăng nhập một công cụ lập trình** bạn đang dùng, ví dụ `claude auth login` hoặc `codex login`.
 2. **Cài Friday** bằng một link tải ở trên, hoặc chạy `npx github:splashxmoon/friday-code` với Node.js 22.
 3. **Mở nó.** Friday liệt kê các công cụ lập trình nó tìm thấy trên máy bạn.
-4. **Bắt đầu một session** trong repo của bạn và giao cho nó một việc.
+4. **Bắt đầu một session** trong repo của bạn và giao cho nó một việc, hoặc nói mục tiêu với Captain của dự án và để nó điều hành một crew.
 5. **Xem lại những gì đã thay đổi** và giữ phần bạn thích.
 
 Một agent là đủ để bắt đầu. Thêm agent thứ hai khi bạn muốn chúng chia việc.
@@ -126,7 +134,7 @@ Friday dùng giấy phép MIT, không cần tài khoản, không có model riên
 <details>
 <summary><b>Crew: đồng đội AI có trí nhớ</b></summary>
 
-Giữ các đồng đội AI trên máy bạn, mỗi người có tên, vai trò, trí nhớ và thư mục riêng, chạy trên một trong các công cụ lập trình của bạn. Giao cho crew một mục tiêu và người dẫn dắt sẽ lên kế hoạch trên một bảng, hoặc `@` một người trong số họ. Có phòng với các luồng phụ, quyền truy cập cho từng đồng đội (Read only, Ask before changes, Full access), chế độ Away đến một thời điểm (đồng đội ghi lại các giả định của mình và một bản tóm tắt chờ bạn; chế độ này chạy khi máy bạn vẫn bật và Friday đang chạy), công cụ dự phòng khi một công cụ hết lượt dùng, và workflow vẽ thành các bước.
+Giữ các đồng đội AI trên máy bạn, mỗi người có tên, vai trò, trí nhớ và thư mục riêng, chạy trên một trong các công cụ lập trình của bạn. Giao cho crew một mục tiêu và người dẫn dắt sẽ lên kế hoạch trên một bảng, hoặc `@` một người trong số họ. Có phòng với các luồng phụ, quyền truy cập cho từng đồng đội (Read only, Ask before changes, Full access), chế độ Away đến một thời điểm (đồng đội ghi lại các giả định của mình và một bản tóm tắt chờ bạn; chế độ này chạy khi máy bạn vẫn bật và Friday đang chạy), công cụ dự phòng khi một công cụ hết lượt dùng, và workflow vẽ thành các bước. Ghim những người dẫn dắt lên đầu, chia crew thành các nhóm với một màu và một người dẫn dắt, và giao một workflow cho một nhóm.
 
 <img src="../../docs/assets/site/crew-room.png" alt="Một phòng crew: Kit làm trang giá và báo lại cho Nova trong một thẻ, rồi Nova tóm tắt" width="960" />
 </details>
@@ -143,9 +151,11 @@ Giữ các đồng đội AI trên máy bạn, mỗi người có tên, vai trò
 <details>
 <summary><b>Tự động hóa, Git và mọi thứ khác</b></summary>
 
-- **Tự động hóa:** theo lịch, qua webhook, hoặc khi một session khác kết thúc; một công cụ hoặc nhiều công cụ cùng chia việc; kết thúc bằng một pull request để bạn review.
+- **Tự động hóa:** theo lịch, qua webhook, khi một session khác kết thúc, hoặc trên GitHub (một issue mới có label, pull request của người khác, một check bị lỗi trên branch mặc định); một công cụ hoặc nhiều công cụ cùng chia việc; kết thúc bằng một pull request để bạn review.
+- **Deep Dive:** một wiki cho repository của bạn và một bản đồ code bạn có thể đọc: mỗi phần là một ô lớn bằng lượng code của nó, kèm những gì nó dùng và những gì dùng nó.
+- **Vẫn làm việc khi laptop ngủ:** trong Settings › Other computers, thêm một máy Mac hoặc Linux bạn truy cập qua SSH và chọn *Run on its own*. Friday tự cài đặt ở đó, chạy như một service, và mở ra ở đây qua SSH của chính bạn.
 - **Git có sẵn:** stage theo từng hunk, commit, push, mở PR.
-- **Friday Code:** agent riêng của Friday, chạy bằng API key của bạn hoặc một model local (Ollama, LM Studio).
+- **Friday Code:** agent riêng của Friday, chạy bằng API key của bạn hoặc một model local (Ollama, LM Studio, llama.cpp). Một model local không bao giờ bị tràn cửa sổ ngữ cảnh: Friday biết kích thước của nó, làm vừa từng yêu cầu, và nén các lượt cũ thành một bản tóm tắt bạn có thể xem hoặc hoàn tác.
 - **Cho các agent khác dùng Friday:** Claude Code, Codex hoặc bất kỳ MCP client nào trên máy bạn đều có thể mở session Friday và giao việc cho chúng (`claude mcp add friday --scope user -- node ~/.friday/outside-mcp.mjs`).
 - Feed trực tiếp, tua lại, xem trước dev server, terminal, ⌘K cho mọi thứ, giao diện, thông báo.
 </details>
@@ -281,7 +291,7 @@ Friday miễn phí và dùng giấy phép MIT. Công việc chạy trên gói v�
 Task của nó được chuyển cho agent phù hợp nhất để hoàn thành, kèm bản ghi những gì agent đầu tiên đã làm và đã thay đổi, nên công việc vẫn tiếp tục.
 
 **Nó có chạy agent của tôi khi tôi không có mặt không?**
-Có: một automation khởi động một công cụ lập trình theo lịch, từ một webhook, hoặc khi một session khác kết thúc, và mở một pull request để bạn review. Friday phải đang chạy thì nó mới khởi động được; bạn chọn xem một lần chạy bị lỡ khi máy tắt có được thực hiện khi máy bật lại hay không.
+Có. Giao cho Captain của một dự án một mục tiêu và nó điều hành một crew cho đến khi mọi tiêu chí đều đạt và được kiểm tra, với một báo cáo chờ bạn. Một automation khởi động một công cụ lập trình theo lịch, từ một webhook, khi một session khác kết thúc, hoặc khi có một sự kiện GitHub, và mở một pull request để bạn review. Friday phải đang chạy cho cả hai; để tiếp tục khi laptop ngủ, hãy chạy Friday trên một máy khác của bạn (Settings › Other computers).
 
 **Code của tôi có rời khỏi máy tôi không?**
 Không qua Friday. Nó chạy trên `127.0.0.1` không cần tài khoản; các công cụ lập trình của bạn vẫn nói chuyện với nhà cung cấp của chúng như mọi khi. Thứ duy nhất Friday gửi cho chúng tôi là các số đếm sử dụng ẩn danh ở phần [Quyền riêng tư](#privacy), không bao giờ chứa code, và bạn có thể tắt chúng.

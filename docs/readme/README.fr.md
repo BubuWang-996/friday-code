@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Une seule app pour tous vos agents de code.</strong><br/>
-  Claude Code, Codex, Cursor et 19 autres, avec les abonnements que vous payez déjà. Faites-les tourner côte à côte, ou confiez-leur une tâche : ils se la répartissent, relisent le travail des autres et prennent le relais quand l'un d'eux n'a plus de quota. Gratuit et open source, sur votre propre ordinateur.
+  <strong>L'alternative open source à Devin.</strong><br/>
+  Donnez l'objectif à un Captain : il fait travailler vos agents jusqu'à ce que tout soit fait et vérifié. Claude Code, Codex, Cursor et 19 autres, avec les abonnements que vous payez déjà. Faites-les tourner côte à côte, ou confiez-leur une tâche : ils se la répartissent, relisent le travail des autres et prennent le relais quand l'un d'eux n'a plus de quota. Gratuit et open source, sur votre propre ordinateur.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <b>Français</b> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -60,6 +60,14 @@ Et quand un agent n'a plus de quota, un autre reprend sa tâche avec un historiq
 </tr>
 </table>
 
+### Captains
+
+Dites au Captain d'un projet ce que vous voulez. Il écrit un plan, met un agent sur chaque étape et fait avancer le travail jusqu'au bout : il répond aux questions de ses agents ou vous les pose, réessaie ou réécrit le plan quand une étape échoue, rassemble les morceaux, les vérifie, puis vous dit ce qui a changé. Chaque agent travaille dans sa propre copie de votre projet, donc rien n'arrive dans votre dossier avant d'être vérifié.
+
+- **Vous choisissez jusqu'où il va :** Ask first, Ask before bringing in ou Run to ready. Quand un objectif est atteint, il laisse le travail dans votre dossier, committe sur une branche, pousse, ou ouvre une pull request. Il ne fusionne jamais à votre place.
+- **Fixez un objectif le soir, lisez le rapport le matin.** Il écrit d'abord ce que « terminé » veut dire, travaille par tours jusqu'à ce que chaque critère soit rempli, et lance lui-même la vérification de chaque critère. Un critère sans preuve n'apparaît jamais comme terminé.
+- **Des spécialistes, pas « Coder 2 » :** ingénieurs architecture, frontend, backend, sécurité, test et QA, un relecteur de code et d'autres, chacun avec ses propres consignes. Les étapes risquées sont tentées deux fois sur des outils différents, et un relecteur garde la meilleure.
+
 ### Friday IDE
 
 Votre éditeur, votre terminal et vos extensions, avec la discussion de chaque agent juste à côté. Modifiez sur place avec ⌘K, lancez deux ou trois outils de code en parallèle sur une même demande et gardez le meilleur résultat, et obtenez une auto-relecture avant la pull request.
@@ -73,7 +81,7 @@ Votre éditeur, votre terminal et vos extensions, avec la discussion de chaque a
 1. **Connectez-vous à un outil de code** que vous utilisez déjà, par exemple `claude auth login` ou `codex login`.
 2. **Installez Friday** avec un des liens de téléchargement ci-dessus, ou lancez `npx github:splashxmoon/friday-code` avec Node.js 22.
 3. **Ouvrez-le.** Friday liste les outils de code qu'il a trouvés sur votre ordinateur.
-4. **Démarrez une session** dans votre dépôt et donnez-lui une tâche.
+4. **Démarrez une session** dans votre dépôt et donnez-lui une tâche, ou donnez l'objectif au Captain du projet et laissez-le diriger une équipe.
 5. **Relisez ce qui a changé** et gardez ce qui vous plaît.
 
 Un seul agent suffit pour commencer. Ajoutez-en un deuxième quand vous voulez qu'ils se répartissent le travail.
@@ -125,7 +133,7 @@ Friday est sous licence MIT, n'a ni compte ni modèle à lui, et n'écoute que s
 <details>
 <summary><b>Crew : des coéquipiers IA avec une mémoire</b></summary>
 
-Gardez des coéquipiers IA sur votre ordinateur, chacun avec un nom, un rôle, une mémoire et son propre dossier, sur l'un de vos outils de code. Donnez un objectif à l'équipe et le responsable le planifie sur un tableau, ou mentionnez l'un d'eux avec `@`. Il y a des salons avec des fils secondaires, des droits par coéquipier (Read only, Ask before changes, Full access) et un mode Away jusqu'à une heure donnée (les coéquipiers notent leurs hypothèses et un résumé vous attend ; cela fonctionne tant que votre ordinateur reste allumé et que Friday tourne). Il y a aussi un outil de secours quand l'un n'a plus de quota, et des workflows dessinés sous forme d'étapes.
+Gardez des coéquipiers IA sur votre ordinateur, chacun avec un nom, un rôle, une mémoire et son propre dossier, sur l'un de vos outils de code. Donnez un objectif à l'équipe et le responsable le planifie sur un tableau, ou mentionnez l'un d'eux avec `@`. Il y a des salons avec des fils secondaires, des droits par coéquipier (Read only, Ask before changes, Full access) et un mode Away jusqu'à une heure donnée (les coéquipiers notent leurs hypothèses et un résumé vous attend ; cela fonctionne tant que votre ordinateur reste allumé et que Friday tourne). Il y a aussi un outil de secours quand l'un n'a plus de quota, et des workflows dessinés sous forme d'étapes. Épinglez vos responsables en haut, regroupez vos coéquipiers en équipes avec une couleur et un responsable, et confiez un workflow à une équipe.
 
 <img src="../../docs/assets/site/crew-room.png" alt="Un salon de l'équipe : Kit construit la page de tarifs et rend compte à Nova dans une seule carte, puis Nova fait le point" width="960" />
 </details>
@@ -142,9 +150,11 @@ Gardez des coéquipiers IA sur votre ordinateur, chacun avec un nom, un rôle, u
 <details>
 <summary><b>Automatisations, Git et tout le reste</b></summary>
 
-- **Automatisations :** selon un planning, via un webhook, ou quand une autre session se termine ; un seul outil ou plusieurs qui se répartissent le travail ; le tout se termine par une pull request à relire.
+- **Automatisations :** selon un planning, via un webhook, quand une autre session se termine, ou sur GitHub (une nouvelle issue avec un label, la pull request de quelqu'un d'autre, une vérification qui échoue sur la branche par défaut) ; un seul outil ou plusieurs qui se répartissent le travail ; le tout se termine par une pull request à relire.
+- **Deep Dive :** un wiki de votre dépôt et une carte du code lisible : chaque partie est une tuile aussi grande que son code, avec ce qu'elle utilise et ce qui l'utilise.
+- **Continue de travailler pendant que votre portable est en veille :** dans Settings › Other computers, ajoutez une machine Mac ou Linux que vous joignez en SSH et choisissez *Run on its own*. Friday s'y installe, tourne comme un service et s'ouvre ici par votre propre SSH.
 - **Git intégré :** indexer par bloc, committer, pousser, ouvrir une PR.
-- **Friday Code :** l'agent de Friday, avec une de vos clés API ou un modèle local (Ollama, LM Studio).
+- **Friday Code :** l'agent de Friday, avec une de vos clés API ou un modèle local (Ollama, LM Studio, llama.cpp). Un modèle local ne déborde jamais de sa fenêtre : Friday apprend sa taille, ajuste chaque requête et compacte les anciens échanges en un résumé que vous pouvez consulter ou annuler.
 - **Laissez d'autres agents utiliser Friday :** Claude Code, Codex ou n'importe quel client MCP sur votre ordinateur peut démarrer des sessions Friday et leur confier du travail (`claude mcp add friday --scope user -- node ~/.friday/outside-mcp.mjs`).
 - Flux en direct, retour en arrière, aperçu du serveur de dev, terminal, ⌘K pour tout, thèmes, notifications.
 </details>
@@ -280,7 +290,7 @@ Friday est gratuit et sous licence MIT. Le travail passe par l'abonnement et la 
 Sa tâche va à l'agent le mieux placé pour la finir, avec un historique de ce que le premier a fait et modifié, pour que le travail continue.
 
 **Peut-il faire tourner mes agents quand je ne suis pas là ?**
-Oui : une automatisation démarre un outil de code selon un planning, via un webhook, ou quand une autre session se termine, et ouvre une pull request à relire. Friday doit tourner pour qu'elle démarre ; vous choisissez si une exécution manquée pendant que l'ordinateur était éteint a lieu à son retour.
+Oui. Donnez un objectif au Captain d'un projet et il fait travailler une équipe jusqu'à ce que chaque critère soit rempli et vérifié, avec un rapport qui vous attend. Une automatisation démarre un outil de code selon un planning, via un webhook, quand une autre session se termine, ou sur un événement GitHub, et ouvre une pull request à relire. Friday doit tourner dans les deux cas ; pour continuer pendant que votre portable est en veille, faites tourner Friday sur une autre de vos machines (Settings › Other computers).
 
 **Est-ce que mon code quitte mon ordinateur ?**
 Pas via Friday. Il tourne sur `127.0.0.1` sans compte ; vos outils de code parlent à leurs propres fournisseurs comme d'habitude. Les seules choses que Friday nous envoie sont les compteurs d'utilisation anonymes décrits dans [Confidentialité](#privacy), qui ne contiennent jamais de code, et vous pouvez les désactiver.

@@ -5,8 +5,8 @@
 <h1 align="center">Friday Code</h1>
 
 <p align="center">
-  <strong>One app for all your coding agents.</strong><br/>
-  Claude Code, Codex, Cursor and 19 more, on the subscriptions you already pay for. Run them side by side, or hand them a job: they split it, review each other's work, and pick up when one runs out. Free and open source, on your own computer.
+  <strong>The open-source alternative to Devin.</strong><br/>
+  Tell a Captain the goal and it runs your agents until the work is done and checked. Claude Code, Codex, Cursor and 19 more, on the subscriptions you already pay for. Run them side by side, or hand them a job: they split it, review each other's work, and pick up when one runs out. Free and open source, on your own computer.
 </p>
 
 <p align="center"><sub><b>English</b> · <a href="docs/readme/README.zh-CN.md">简体中文</a> · <a href="docs/readme/README.zh-TW.md">繁體中文</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.ko.md">한국어</a> · <a href="docs/readme/README.vi.md">Tiếng Việt</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.pt-BR.md">Português</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.ru.md">Русский</a></sub></p>
@@ -60,6 +60,14 @@ And when one agent runs out of usage, another picks up its task with a record of
 </tr>
 </table>
 
+### Captains
+
+Tell a project's Captain what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
+
+- **You choose how far it goes:** Ask first, Ask before bringing in, or Run to ready. When a goal is done it leaves the work in your folder, commits to a branch, pushes, or opens a pull request. It never merges for you.
+- **Set a goal at night, read the report in the morning.** It writes down what done means first, works in rounds until every criterion is met, and runs each criterion's check itself. A criterion with no proof never shows as done.
+- **Specialists, not "Coder 2":** Architect, Frontend, Backend, Security, Test and QA engineers, a Code Reviewer and more, each with its own brief. Risky steps get two tries on different tools and a reviewer keeps the better one.
+
 ### Friday IDE
 
 Your editor, terminal and extensions, with every agent's chat beside them. Edit in place with ⌘K, race two or three coding tools on one ask and keep the best, and get a self-review before the pull request.
@@ -73,7 +81,7 @@ Your editor, terminal and extensions, with every agent's chat beside them. Edit 
 1. **Sign in to one coding tool** you already use, for example `claude auth login` or `codex login`.
 2. **Install Friday** with a download link above, or run `npx github:splashxmoon/friday-code` with Node.js 22.
 3. **Open it.** Friday lists the coding tools it found on your computer.
-4. **Start a session** in your repo and give it a job.
+4. **Start a session** in your repo and give it a job, or tell the project's Captain the goal and let it run a crew.
 5. **Review what changed** and keep what you like.
 
 One agent is enough to start. Add a second when you want them to split the work.
@@ -125,7 +133,7 @@ Friday is MIT licensed, has no account and no model of its own, and listens on `
 <details>
 <summary><b>Crew: AI teammates with memory</b></summary>
 
-Keep AI teammates on your computer, each with a name, a role, a memory and its own folder, on one of your coding tools. Give the crew a goal and the lead plans it on a board, or `@` one of them. Rooms with side threads, access per teammate (Read only, Ask before changes, Full access), Away until a time (teammates note their assumptions and a brief waits for you; it works while your computer stays on and Friday is running), a backup tool when one runs out, and workflows drawn as steps.
+Keep AI teammates on your computer, each with a name, a role, a memory and its own folder, on one of your coding tools. Give the crew a goal and the lead plans it on a board, or `@` one of them. Rooms with side threads, access per teammate (Read only, Ask before changes, Full access), Away until a time (teammates note their assumptions and a brief waits for you; it works while your computer stays on and Friday is running), a backup tool when one runs out, and workflows drawn as steps. Pin your leads to the top, group the crew into teams with a colour and a lead, and give a workflow to a team.
 
 <img src="docs/assets/site/crew-room.png" alt="A crew room: Kit builds the pricing page and reports back to Nova in one card, and Nova sums up" width="960" />
 </details>
@@ -142,9 +150,11 @@ Keep AI teammates on your computer, each with a name, a role, a memory and its o
 <details>
 <summary><b>Automations, Git and everything else</b></summary>
 
-- **Automations:** on a schedule, a webhook, or when another session finishes; one tool or several splitting the work; ends in a pull request for you to review.
+- **Automations:** on a schedule, a webhook, when another session finishes, or on GitHub (a new issue with a label, someone else's pull request, a check failing on the default branch); one tool or several splitting the work; ends in a pull request for you to review.
+- **Deep Dive:** a wiki of your repository and a code map you can read: every part a tile as big as its code, and what each uses and what uses it.
+- **Keeps working while your laptop sleeps:** in Settings › Other computers, add a Mac or Linux machine you reach over SSH and choose *Run on its own*. Friday installs itself there, runs as a service, and opens here over your own SSH.
 - **Git built in:** stage by hunk, commit, push, open a PR.
-- **Friday Code:** Friday's own agent, on an API key of yours or a local model (Ollama, LM Studio).
+- **Friday Code:** Friday's own agent, on an API key of yours or a local model (Ollama, LM Studio, llama.cpp). A local model never overflows its window: Friday learns its size, fits each request, and compacts older turns into a summary you can view or undo.
 - **MCP servers:** connect a service once and Claude Code, Codex, Amp and the ACP tools all get it ([guide](docs/mcp-servers.md)).
 - **Let other agents use Friday:** Claude Code, Codex or any MCP client on your computer can start Friday sessions and hand them work (`claude mcp add friday --scope user -- node ~/.friday/outside-mcp.mjs`).
 - Live feed, rewind, dev-server preview, terminal, ⌘K for everything, themes, notifications.
@@ -281,7 +291,7 @@ Friday is free and MIT licensed. The work runs on each tool's own plan and sign-
 Its task goes to the agent best placed to finish it, with a record of what the first did and changed, so the work keeps going.
 
 **Can it run my agents while I'm not there?**
-Yes: an automation starts a coding tool on a schedule, from a webhook, or when another session finishes, and opens a pull request for you to review. Friday has to be running for it to start; you choose whether a run missed while the computer was off happens when it's back.
+Yes. Give a project's Captain a goal and it runs a crew until every criterion is met and checked, with a report waiting for you. An automation starts a coding tool on a schedule, from a webhook, when another session finishes, or on a GitHub event, and opens a pull request for you to review. Friday has to be running for either; to keep going while your laptop sleeps, run Friday on another machine of yours (Settings › Other computers).
 
 **Does my code leave my computer?**
 Not through Friday. It runs on `127.0.0.1` with no account; your coding tools talk to their own providers as they always do. The only things Friday sends us are the anonymous usage counts under [Privacy](#privacy), which never include code, and you can turn them off.

@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Una sola app para todos tus agentes de programación.</strong><br/>
-  Claude Code, Codex, Cursor y 19 más, con las suscripciones que ya pagas. Ejecútalos lado a lado o dales un trabajo: lo reparten, revisan el trabajo de los demás y uno continúa cuando otro se queda sin uso. Gratis y de código abierto, en tu propia computadora.
+  <strong>La alternativa de código abierto a Devin.</strong><br/>
+  Dile a un Captain el objetivo y pondrá a trabajar a tus agentes hasta que todo esté hecho y comprobado. Claude Code, Codex, Cursor y 19 más, con las suscripciones que ya pagas. Ejecútalos lado a lado o dales un trabajo: lo reparten, revisan el trabajo de los demás y uno continúa cuando otro se queda sin uso. Gratis y de código abierto, en tu propia computadora.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <b>Español</b> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,6 +61,14 @@ Y cuando un agente se queda sin uso, otro toma su tarea con un registro de lo qu
 </tr>
 </table>
 
+### Captains
+
+Dile al Captain de un proyecto lo que quieres. Escribe un plan, pone un agente en cada paso y lleva el trabajo hasta el final: responde las preguntas de sus agentes o te pregunta a ti, lo intenta de nuevo o reescribe el plan cuando un paso falla, junta las piezas, las revisa y luego te dice qué cambió. Cada agente trabaja en su propia copia de tu proyecto, así que nada llega a tu carpeta hasta que está revisado.
+
+- **Tú eliges hasta dónde llega:** Ask first, Ask before bringing in o Run to ready. Cuando termina una meta, deja el trabajo en tu carpeta, hace commit en una rama, hace push o abre un pull request. Nunca hace merge por ti.
+- **Pon una meta de noche y lee el informe por la mañana.** Primero escribe qué significa terminado, trabaja por rondas hasta cumplir cada criterio y ejecuta él mismo la comprobación de cada criterio. Un criterio sin prueba nunca aparece como terminado.
+- **Especialistas, no "Coder 2":** ingenieros de arquitectura, frontend, backend, seguridad, pruebas y QA, un revisor de código y más, cada uno con sus propias instrucciones. Los pasos arriesgados se intentan dos veces con herramientas distintas y un revisor se queda con el mejor.
+
 ### Friday IDE
 
 Tu editor, tu terminal y tus extensiones, con el chat de cada agente al lado. Edita en el lugar con ⌘K, pon a competir dos o tres herramientas de programación con el mismo pedido y quédate con la mejor, y recibe una autorrevisión antes del pull request.
@@ -74,7 +82,7 @@ Tu editor, tu terminal y tus extensiones, con el chat de cada agente al lado. Ed
 1. **Inicia sesión en una herramienta de programación** que ya uses, por ejemplo `claude auth login` o `codex login`.
 2. **Instala Friday** con uno de los enlaces de descarga de arriba, o ejecuta `npx github:splashxmoon/friday-code` con Node.js 22.
 3. **Ábrelo.** Friday muestra las herramientas de programación que encontró en tu computadora.
-4. **Inicia una sesión** en tu repo y dale un trabajo.
+4. **Inicia una sesión** en tu repo y dale un trabajo, o dile la meta al Captain del proyecto y deja que dirija un crew.
 5. **Revisa lo que cambió** y quédate con lo que te guste.
 
 Con un agente alcanza para empezar. Agrega un segundo cuando quieras que se repartan el trabajo.
@@ -126,7 +134,7 @@ Friday tiene licencia MIT, no tiene cuentas ni modelo propio, y escucha solo en 
 <details>
 <summary><b>Crew: compañeros de IA con memoria</b></summary>
 
-Ten compañeros de IA en tu computadora, cada uno con un nombre, un rol, una memoria y su propia carpeta, sobre una de tus herramientas de programación. Dale una meta al crew y el líder la planifica en un tablero, o menciona a uno con `@`. Salas con hilos laterales, permisos por compañero (Read only, Ask before changes, Full access), Away hasta una hora (los compañeros anotan sus supuestos y te espera un resumen; funciona mientras tu computadora siga encendida y Friday esté corriendo), una herramienta de respaldo cuando una se queda sin uso, y flujos de trabajo dibujados como pasos.
+Ten compañeros de IA en tu computadora, cada uno con un nombre, un rol, una memoria y su propia carpeta, sobre una de tus herramientas de programación. Dale una meta al crew y el líder la planifica en un tablero, o menciona a uno con `@`. Salas con hilos laterales, permisos por compañero (Read only, Ask before changes, Full access), Away hasta una hora (los compañeros anotan sus supuestos y te espera un resumen; funciona mientras tu computadora siga encendida y Friday esté corriendo), una herramienta de respaldo cuando una se queda sin uso, y flujos de trabajo dibujados como pasos. Fija a tus líderes arriba, agrupa el crew en equipos con un color y un líder, y asigna un flujo de trabajo a un equipo.
 
 <img src="../../docs/assets/site/crew-room.png" alt="Una sala del crew: Kit construye la página de precios y le reporta a Nova en una tarjeta, y Nova hace el resumen" width="960" />
 </details>
@@ -143,9 +151,11 @@ Ten compañeros de IA en tu computadora, cada uno con un nombre, un rol, una mem
 <details>
 <summary><b>Automatizaciones, Git y todo lo demás</b></summary>
 
-- **Automatizaciones:** según un horario, un webhook o cuando termina otra sesión; una herramienta o varias repartiéndose el trabajo; terminan en un pull request para que lo revises.
+- **Automatizaciones:** según un horario, un webhook, cuando termina otra sesión o en GitHub (un issue nuevo con una etiqueta, el pull request de otra persona, una comprobación que falla en la rama por defecto); una herramienta o varias repartiéndose el trabajo; terminan en un pull request para que lo revises.
+- **Deep Dive:** una wiki de tu repositorio y un mapa del código que puedes leer: cada parte es un recuadro tan grande como su código, con lo que usa y lo que la usa.
+- **Sigue trabajando mientras tu laptop está en reposo:** en Settings › Other computers, agrega una Mac o una máquina Linux a la que llegues por SSH y elige *Run on its own*. Friday se instala ahí, corre como servicio y se abre aquí por tu propio SSH.
 - **Git integrado:** stage por hunk, commit, push, abrir un PR.
-- **Friday Code:** el agente propio de Friday, con una API key tuya o un modelo local (Ollama, LM Studio).
+- **Friday Code:** el agente propio de Friday, con una API key tuya o un modelo local (Ollama, LM Studio, llama.cpp). Un modelo local nunca desborda su ventana: Friday aprende su tamaño, ajusta cada solicitud y compacta los turnos antiguos en un resumen que puedes ver o deshacer.
 - **Deja que otros agentes usen Friday:** Claude Code, Codex o cualquier cliente MCP en tu computadora puede iniciar sesiones de Friday y pasarles trabajo (`claude mcp add friday --scope user -- node ~/.friday/outside-mcp.mjs`).
 - Feed en vivo, rebobinar, vista previa del servidor de desarrollo, terminal, ⌘K para todo, temas, notificaciones.
 </details>
@@ -281,7 +291,7 @@ Friday es gratis y tiene licencia MIT. El trabajo corre con el plan y el inicio 
 Su tarea pasa al agente mejor ubicado para terminarla, con un registro de lo que hizo y cambió el primero, así el trabajo sigue.
 
 **¿Puede ejecutar mis agentes cuando no estoy?**
-Sí: una automatización inicia una herramienta de programación según un horario, desde un webhook o cuando termina otra sesión, y abre un pull request para que lo revises. Friday tiene que estar corriendo para que empiece; tú eliges si una ejecución que se perdió con la computadora apagada se hace cuando vuelve a encenderse.
+Sí. Dale una meta al Captain de un proyecto y dirige un crew hasta que cada criterio se cumpla y se compruebe, con un informe esperándote. Una automatización inicia una herramienta de programación según un horario, desde un webhook, cuando termina otra sesión o con un evento de GitHub, y abre un pull request para que lo revises. Friday tiene que estar corriendo para ambos; para seguir mientras tu laptop está en reposo, corre Friday en otra máquina tuya (Settings › Other computers).
 
 **¿Mi código sale de mi computadora?**
 No a través de Friday. Corre en `127.0.0.1` sin cuenta; tus herramientas de programación hablan con sus propios proveedores como siempre. Lo único que Friday nos envía son los conteos de uso anónimos descritos en [Privacidad](#privacy), que nunca incluyen código, y puedes desactivarlos.
