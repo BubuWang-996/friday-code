@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Devin 的开源替代品。</strong><br/>
-  把目标告诉 Captain，它会指挥你的智能体一直干到完成并通过检查。Claude Code、Codex、Cursor 以及另外 19 款工具，直接用你已经付费的订阅。让它们并排运行，或者交给它们一项任务：它们会拆分工作、互相审查，一个用完额度时另一个接手。免费开源，运行在你自己的电脑上。
+  交给它一个任务。它会规划工作，分给 Claude Code、Codex 以及另外 20 款编程智能体，检查结果，一直做到完成。免费，运行在你自己的电脑上，用你已经付费的订阅。
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,9 +61,9 @@
 </tr>
 </table>
 
-### Captains
+### 把整个任务交出去
 
-告诉项目的 Captain 你想要什么。它会写一份计划，给每一步分配一个智能体，并把工作一直推进到底：回答智能体的问题或者来问你；某一步失败时重试或改写计划；把各部分合在一起，检查一遍，再告诉你改了什么。每个智能体都在你项目的独立副本里工作，所以在检查通过之前，什么都不会进入你的文件夹。
+每个项目都有一个 Captain：一个替你指挥其他智能体的智能体。告诉项目的 Captain 你想要什么。它会写一份计划，给每一步分配一个智能体，并把工作一直推进到底：回答智能体的问题或者来问你；某一步失败时重试或改写计划；把各部分合在一起，检查一遍，再告诉你改了什么。每个智能体都在你项目的独立副本里工作，所以在检查通过之前，什么都不会进入你的文件夹。
 
 - **由你决定它走多远：** Ask first、Ask before bringing in 或 Run to ready。目标完成后，它会把工作留在你的文件夹里、提交到一个分支、推送，或开一个 pull request。它从不替你合并。
 - **晚上设定目标，早上读报告。** 它先写下“完成”是什么意思，再一轮一轮地工作，直到每条标准都达到，并亲自运行每条标准的检查。没有证据的标准永远不会显示为完成。

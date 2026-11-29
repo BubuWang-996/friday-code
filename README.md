@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>The open-source alternative to Devin.</strong><br/>
-  Tell a Captain the goal and it runs your agents until the work is done and checked. Claude Code, Codex, Cursor and 19 more, on the subscriptions you already pay for. Run them side by side, or hand them a job: they split it, review each other's work, and pick up when one runs out. Free and open source, on your own computer.
+  Give it a task. It plans the work, splits it across Claude Code, Codex and 20 more coding agents, checks the result, and keeps going until it's done. Free, on your own computer, with the subscriptions you already pay for.
 </p>
 
 <p align="center"><sub><b>English</b> · <a href="docs/readme/README.zh-CN.md">简体中文</a> · <a href="docs/readme/README.zh-TW.md">繁體中文</a> · <a href="docs/readme/README.ja.md">日本語</a> · <a href="docs/readme/README.ko.md">한국어</a> · <a href="docs/readme/README.vi.md">Tiếng Việt</a> · <a href="docs/readme/README.es.md">Español</a> · <a href="docs/readme/README.pt-BR.md">Português</a> · <a href="docs/readme/README.fr.md">Français</a> · <a href="docs/readme/README.de.md">Deutsch</a> · <a href="docs/readme/README.ru.md">Русский</a></sub></p>
@@ -60,9 +60,9 @@ And when one agent runs out of usage, another picks up its task with a record of
 </tr>
 </table>
 
-### Captains
+### Give it the whole task
 
-Tell a project's Captain what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
+Each project has a Captain: an agent that runs the other agents for you. Tell it what you want. It writes a plan, puts an agent on each step and keeps the work going to the end: it answers its agents' questions or asks you, tries again or rewrites the plan when a step fails, brings the pieces together, checks them, then tells you what changed. Each agent works in its own copy of your project, so nothing lands in your folder until it's checked.
 
 - **You choose how far it goes:** Ask first, Ask before bringing in, or Run to ready. When a goal is done it leaves the work in your folder, commits to a branch, pushes, or opens a pull request. It never merges for you.
 - **Set a goal at night, read the report in the morning.** It writes down what done means first, works in rounds until every criterion is met, and runs each criterion's check itself. A criterion with no proof never shows as done.

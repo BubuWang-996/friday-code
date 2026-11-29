@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Devin 的開源替代方案。</strong><br/>
-  把目標告訴 Captain，它會指揮你的 AI 代理一直做到完成並通過檢查。Claude Code、Codex、Cursor 以及另外 19 款工具，直接用你已經付費的訂閱。讓它們並排執行，或交給它們一項任務：它們會分工、互相審查，一個用完額度時另一個接手。免費開源，在你自己的電腦上執行。
+  交給它一個任務。它會規劃工作，分給 Claude Code、Codex 以及另外 20 款 AI 程式代理，檢查結果，一直做到完成。免費，在你自己的電腦上執行，用你已經付費的訂閱。
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,9 +61,9 @@
 </tr>
 </table>
 
-### Captains
+### 把整個任務交出去
 
-告訴專案的 Captain 你想要什麼。它會寫一份計畫，給每一步分配一個代理，並把工作一路推進到底：回答代理的問題或來問你；某一步失敗時重試或改寫計畫；把各部分合在一起、檢查一遍，再告訴你改了什麼。每個代理都在你專案的獨立副本裡工作，所以在檢查通過之前，什麼都不會進到你的資料夾。
+每個專案都有一個 Captain：一個替你指揮其他 AI 代理的代理。告訴專案的 Captain 你想要什麼。它會寫一份計畫，給每一步分配一個代理，並把工作一路推進到底：回答代理的問題或來問你；某一步失敗時重試或改寫計畫；把各部分合在一起、檢查一遍，再告訴你改了什麼。每個代理都在你專案的獨立副本裡工作，所以在檢查通過之前，什麼都不會進到你的資料夾。
 
 - **由你決定它走多遠：** Ask first、Ask before bringing in 或 Run to ready。目標完成後，它會把工作留在你的資料夾裡、提交到一個分支、推送，或開一個 pull request。它絕不替你合併。
 - **晚上設定目標，早上讀報告。** 它先寫下「完成」代表什麼，再一輪一輪地工作，直到每項標準都達成，並親自執行每項標準的檢查。沒有證據的標準絕不會顯示為完成。

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Lựa chọn mã nguồn mở thay cho Devin.</strong><br/>
-  Giao mục tiêu cho một Captain, nó sẽ điều các agent làm việc đến khi xong và được kiểm tra. Claude Code, Codex, Cursor và 19 công cụ khác, chạy trên các gói đăng ký bạn đang trả tiền. Chạy chúng song song, hoặc giao cho chúng một việc: chúng tự chia việc, review công việc của nhau, và tiếp quản khi một agent hết lượt dùng. Miễn phí, mã nguồn mở, chạy trên máy tính của bạn.
+  Chỉ cần giao một việc. Nó lên kế hoạch, chia việc cho Claude Code, Codex và 20 agent lập trình khác, kiểm tra kết quả, và làm tiếp cho đến khi xong. Miễn phí, chạy trên máy tính của bạn, với các gói đăng ký bạn đang trả tiền.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Tiếng Việt</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,9 +61,9 @@ Khi một agent hết lượt dùng, agent khác sẽ nhận task của nó, kè
 </tr>
 </table>
 
-### Captains
+### Giao trọn cả việc
 
-Nói với Captain của một dự án điều bạn muốn. Nó viết một kế hoạch, giao mỗi bước cho một agent và giữ cho công việc chạy đến cuối: trả lời câu hỏi của các agent hoặc hỏi bạn, thử lại hoặc viết lại kế hoạch khi một bước thất bại, ghép các phần lại, kiểm tra chúng, rồi cho bạn biết những gì đã thay đổi. Mỗi agent làm trên bản sao riêng của dự án, nên không có gì vào thư mục của bạn cho đến khi đã được kiểm tra.
+Mỗi dự án có một Captain: một agent điều phối các agent khác thay bạn. Nói với Captain của một dự án điều bạn muốn. Nó viết một kế hoạch, giao mỗi bước cho một agent và giữ cho công việc chạy đến cuối: trả lời câu hỏi của các agent hoặc hỏi bạn, thử lại hoặc viết lại kế hoạch khi một bước thất bại, ghép các phần lại, kiểm tra chúng, rồi cho bạn biết những gì đã thay đổi. Mỗi agent làm trên bản sao riêng của dự án, nên không có gì vào thư mục của bạn cho đến khi đã được kiểm tra.
 
 - **Bạn chọn nó đi xa đến đâu:** Ask first, Ask before bringing in, hoặc Run to ready. Khi xong một mục tiêu, nó để công việc trong thư mục của bạn, commit vào một branch, push, hoặc mở một pull request. Nó không bao giờ merge thay bạn.
 - **Đặt mục tiêu buổi tối, đọc báo cáo buổi sáng.** Trước tiên nó ghi ra thế nào là xong, làm theo từng vòng cho đến khi mọi tiêu chí đều đạt, và tự chạy phần kiểm tra của từng tiêu chí. Một tiêu chí không có bằng chứng sẽ không bao giờ hiện là xong.

@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A alternativa open source ao Devin.</strong><br/>
-  Diga o objetivo a um Captain e ele põe seus agentes para trabalhar até tudo estar pronto e verificado. Claude Code, Codex, Cursor e mais 19, nas assinaturas que você já paga. Rode todos lado a lado ou passe um trabalho para eles: eles dividem as tarefas, revisam o trabalho uns dos outros e um assume quando outro fica sem uso. Gratuito e open source, no seu próprio computador.
+  Dê uma tarefa a ele. Ele planeja o trabalho, divide entre Claude Code, Codex e mais 20 agentes de programação, confere o resultado e continua até terminar. Gratuito, no seu próprio computador, com as assinaturas que você já paga.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <b>Português</b> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -61,9 +61,9 @@ E quando um agente fica sem uso, outro assume a tarefa dele com um registro do q
 </tr>
 </table>
 
-### Captains
+### Passe a tarefa inteira
 
-Diga ao Captain de um projeto o que você quer. Ele escreve um plano, coloca um agente em cada etapa e leva o trabalho até o fim: responde às perguntas dos agentes ou pergunta a você, tenta de novo ou reescreve o plano quando uma etapa falha, junta as partes, confere tudo e depois conta o que mudou. Cada agente trabalha na própria cópia do seu projeto, então nada chega à sua pasta antes de ser conferido.
+Cada projeto tem um Captain: um agente que comanda os outros agentes por você. Diga ao Captain de um projeto o que você quer. Ele escreve um plano, coloca um agente em cada etapa e leva o trabalho até o fim: responde às perguntas dos agentes ou pergunta a você, tenta de novo ou reescreve o plano quando uma etapa falha, junta as partes, confere tudo e depois conta o que mudou. Cada agente trabalha na própria cópia do seu projeto, então nada chega à sua pasta antes de ser conferido.
 
 - **Você escolhe até onde ele vai:** Ask first, Ask before bringing in ou Run to ready. Quando uma meta termina, ele deixa o trabalho na sua pasta, faz commit em uma branch, faz push ou abre um pull request. Ele nunca faz merge por você.
 - **Defina uma meta à noite, leia o relatório de manhã.** Primeiro ele escreve o que significa pronto, trabalha em rodadas até cumprir cada critério e roda ele mesmo a verificação de cada critério. Um critério sem prova nunca aparece como pronto.

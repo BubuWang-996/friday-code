@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>L'alternative open source à Devin.</strong><br/>
-  Donnez l'objectif à un Captain : il fait travailler vos agents jusqu'à ce que tout soit fait et vérifié. Claude Code, Codex, Cursor et 19 autres, avec les abonnements que vous payez déjà. Faites-les tourner côte à côte, ou confiez-leur une tâche : ils se la répartissent, relisent le travail des autres et prennent le relais quand l'un d'eux n'a plus de quota. Gratuit et open source, sur votre propre ordinateur.
+  Confiez-lui une tâche. Il planifie le travail, le répartit entre Claude Code, Codex et 20 autres agents de code, vérifie le résultat et continue jusqu'à ce que ce soit fini. Gratuit, sur votre propre ordinateur, avec les abonnements que vous payez déjà.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <b>Français</b> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>
@@ -60,9 +60,9 @@ Et quand un agent n'a plus de quota, un autre reprend sa tâche avec un historiq
 </tr>
 </table>
 
-### Captains
+### Confiez-lui toute la tâche
 
-Dites au Captain d'un projet ce que vous voulez. Il écrit un plan, met un agent sur chaque étape et fait avancer le travail jusqu'au bout : il répond aux questions de ses agents ou vous les pose, réessaie ou réécrit le plan quand une étape échoue, rassemble les morceaux, les vérifie, puis vous dit ce qui a changé. Chaque agent travaille dans sa propre copie de votre projet, donc rien n'arrive dans votre dossier avant d'être vérifié.
+Chaque projet a un Captain : un agent qui dirige les autres agents pour vous. Dites au Captain d'un projet ce que vous voulez. Il écrit un plan, met un agent sur chaque étape et fait avancer le travail jusqu'au bout : il répond aux questions de ses agents ou vous les pose, réessaie ou réécrit le plan quand une étape échoue, rassemble les morceaux, les vérifie, puis vous dit ce qui a changé. Chaque agent travaille dans sa propre copie de votre projet, donc rien n'arrive dans votre dossier avant d'être vérifié.
 
 - **Vous choisissez jusqu'où il va :** Ask first, Ask before bringing in ou Run to ready. Quand un objectif est atteint, il laisse le travail dans votre dossier, committe sur une branche, pousse, ou ouvre une pull request. Il ne fusionne jamais à votre place.
 - **Fixez un objectif le soir, lisez le rapport le matin.** Il écrit d'abord ce que « terminé » veut dire, travaille par tours jusqu'à ce que chaque critère soit rempli, et lance lui-même la vérification de chaque critère. Un critère sans preuve n'apparaît jamais comme terminé.
