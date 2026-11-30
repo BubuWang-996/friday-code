@@ -4,6 +4,7 @@ import type { Focus } from "./focus.js";
 import { MAIN_LANE, type DiffFile, type PresenceMember, type SessionEvent } from "./types.js";
 import { sessionKeys, wakeChannel } from "./session/keys.js";
 import { hideSecrets, hideSecretsIn } from "./secrets.js";
+import type { Streaming } from "./step-words.js";
 
 /**
  * What each lane's agent has typed of its current message, for a person who joins or reconnects mid-answer: live deltas are
@@ -20,7 +21,8 @@ import { hideSecrets, hideSecretsIn } from "./secrets.js";
  * instance: keep it in Redis beside heldDiff (APPEND per delta, `n` from INCR) and read it with the hello.
  */
 const HELD_MAX = 256 * 1024;
-type Held = { text: string; reasoning: string; over?: { text?: boolean; reasoning?: boolean } };
+/** `tool`: the step it is writing out now, in words (step-words.ts draftingWords), replaced by each new one and cleared by its words. */
+type Held = { text: string; reasoning: string; tool?: string; over?: { text?: boolean; reasoning?: boolean } };
 const heldText = new Map<string, Map<string, Held>>();
 let deltaN = 0;
 /** This process, on every delta it publishes (see heldText). */
@@ -34,17 +36,20 @@ export function endLiveText(channel: string, lane: string): void {
 }
 
 /** What a lane's agent is streaming of its current message now: words ("text"), its thinking ("reasoning"), or nothing. */
-export function streamingNow(channel: string, lane: string): "text" | "reasoning" | null {
+export function streamingNow(channel: string, lane: string): Streaming {
   const h = heldText.get(channel)?.get(lane);
   if (!h) return null;
-  return h.text || h.over?.text ? "text" : h.reasoning || h.over?.reasoning ? "reasoning" : null;
+  return h.tool ? `tool:${h.tool}` : h.text || h.over?.text ? "text" : h.reasoning || h.over?.reasoning ? "reasoning" : null;
 }
 
-function holdDelta(channel: string, lane: string, text: string, kind: "text" | "reasoning"): void {
+function holdDelta(channel: string, lane: string, text: string, kind: "text" | "reasoning" | "tool"): void {
   let lanes = heldText.get(channel);
   if (!lanes) heldText.set(channel, (lanes = new Map()));
   let h = lanes.get(lane);
   if (!h) lanes.set(lane, (h = { text: "", reasoning: "" }));
+  // The step it is writing out: the newest said replaces the last. Its words or thinking coming after it mean it is done writing it.
+  if (kind === "tool") return void (h.tool = text.slice(0, 120));
+  delete h.tool;
   if (h.over?.[kind]) return;
   // Past the cap that channel is dropped, not cut: a cut could start in the middle of a key the shield then can't see. A
   // joiner then sees it from where they came in, as before any of this.
@@ -63,7 +68,7 @@ function holdDelta(channel: string, lane: string, text: string, kind: "text" | "
  */
 export type BusMessage =
   | { kind: "event"; event: SessionEvent }
-  | { kind: "delta"; text: string; channel?: "text" | "reasoning"; /** Absent for the main lane. */ lane?: string; /** Set by publish: see heldText. */ n?: number; origin?: string }
+  | { kind: "delta"; text: string; /** "tool": the step it is writing out, in words, replacing the last (never joined). */ channel?: "text" | "reasoning" | "tool"; /** Absent for the main lane. */ lane?: string; /** Set by publish: see heldText. */ n?: number; origin?: string }
   /** A coding tool's change set while its turn runs: logged once, as the turn ends (see LaneHost.onRunner). */
   | { kind: "diff"; base: string; files: DiffFile[]; /** Absent for the main lane. */ lane?: string }
   /** `anonymous`: how many watch live without an account (live-watch.ts), a count and nothing more. */
@@ -161,7 +166,7 @@ export class Bus {
     const ch = sessionKeys(this.prefix, sid).bus;
     if (msg.kind === "delta") {
       // Held and numbered in one tick, so a joiner's snapshot (liveText) and the counter always agree.
-      holdDelta(ch, msg.lane ?? MAIN_LANE, msg.text, msg.channel === "reasoning" ? "reasoning" : "text");
+      holdDelta(ch, msg.lane ?? MAIN_LANE, msg.text, msg.channel === "reasoning" || msg.channel === "tool" ? msg.channel : "text");
       msg = { ...msg, n: ++deltaN, origin: DELTA_ORIGIN };
     }
     if (msg.kind === "delta" || msg.kind === "diff") msg = hideSecretsIn(msg);
@@ -178,12 +183,13 @@ export class Bus {
       for (const channel of ["reasoning", "text"] as const) {
         if (h[channel]) deltas.push({ kind: "delta", text: hideSecrets(h[channel]).text, ...(channel === "reasoning" ? { channel } : {}), ...(lane !== MAIN_LANE ? { lane } : {}) });
       }
+      if (h.tool) deltas.push({ kind: "delta", text: hideSecrets(h.tool).text, channel: "tool", ...(lane !== MAIN_LANE ? { lane } : {}) });
     }
     return { deltas, upTo: deltaN };
   }
 
   /** What a lane's agent in a session is streaming now, for its row's line (attention.ts crewOf) and its board card. */
-  streaming(sid: string, lane: string): "text" | "reasoning" | null {
+  streaming(sid: string, lane: string): Streaming {
     return streamingNow(sessionKeys(this.prefix, sid).bus, lane);
   }
 

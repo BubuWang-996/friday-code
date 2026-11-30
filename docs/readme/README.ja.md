@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Devin のオープンソース代替。</strong><br/>
-  Friday は、あなた専属の AI エンジニアです。タスクを渡すだけ。作業を計画し、Claude Code、Codex ほか 20 種類のコーディングエージェントに割り振り、結果をチェックし、終わるまで進め続けます。無料で、あなたのコンピューター上で、すでに契約しているサブスクリプションのまま動きます。
+  <strong>すべてのコーディングエージェントを、ひとつのアプリで。</strong><br/>
+  Claude Code、Codex、Cursor ほか 19 種類を、すでに契約しているサブスクリプションのまま使えます。並べて同時に動かすことも、仕事をまとめて任せることもできます。任せると、エージェント同士で仕事を分け、互いの作業をレビューし、どれかの使用量が尽きたら別のエージェントが引き継ぎます。無料のオープンソースで、あなたのコンピューター上で動きます。
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

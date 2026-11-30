@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Devin 的开源替代品。</strong><br/>
-  Friday 是你的专属 AI 工程师。交给它一个任务。它会规划工作，分给 Claude Code、Codex 以及另外 20 款编程智能体，检查结果，一直做到完成。免费，运行在你自己的电脑上，用你已经付费的订阅。
+  <strong>一个应用，管好你所有的编程智能体。</strong><br/>
+  Claude Code、Codex、Cursor 以及另外 19 款工具，直接用你已经付费的订阅。让它们并排运行，或者交给它们一项任务：它们会拆分工作、互相审查，一个用完额度时另一个接手。免费开源，运行在你自己的电脑上。
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

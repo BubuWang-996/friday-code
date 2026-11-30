@@ -55,9 +55,29 @@ export interface AgentCrewProps {
   /** Always the list, each agent indented under its lead across the full width (a reply's card, where the row of columns cut
    *  every name; Arun, 2026-11-28: "fix this layout please"). */
   stacked?: boolean;
+  /** Where its agents don't fit in one row, as a grid of the same cards under the lead (two per row), wired from a trunk down
+   *  the left, rather than one under another: four and more subagents stood a card each on its own row, a scroll away (Arun,
+   *  2026-11-30: "keep the same design for the sub agents card thing", "handle more than 3 subagent cards so the user doesnt need to
+   *  scroll"). The list still where not even two columns fit. */
+  wrap?: boolean;
 }
 
 type Edge = { from: string; to: string; d: string; color: VizColor; dot: [number, number] };
+
+/** A path through these points, square turns rounded off to `r` (or less where a leg is short). */
+function rounded(pts: [number, number][], r: number): string {
+  let d = `M${pts[0]![0]} ${pts[0]![1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [px, py] = pts[i - 1]!;
+    const [x, y] = pts[i]!;
+    const [nx, ny] = pts[i + 1]!;
+    const k = Math.min(r, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
+    const ux = Math.sign(x - px), uy = Math.sign(y - py), vx = Math.sign(nx - x), vy = Math.sign(ny - y);
+    d += ` L${x - ux * k} ${y - uy * k} Q${x} ${y} ${x + vx * k} ${y + vy * k}`;
+  }
+  const [lx, ly] = pts[pts.length - 1]!;
+  return `${d} L${lx} ${ly}`;
+}
 
 const all = (a: CrewAgent): CrewAgent[] => [a, ...(a.children ?? []).flatMap(all)];
 const FOLDER = (
@@ -76,12 +96,15 @@ export const HAND_ARROW = (
   </svg>
 );
 
-export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, label, className = "", bare, stacked }: AgentCrewProps) {
+export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, label, className = "", bare, stacked, wrap }: AgentCrewProps) {
   const tree = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<string, HTMLElement>());
   const [edges, setEdges] = useState<Edge[]>([]);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  const [narrow, setNarrow] = useState(false);
+  /** A row of columns under the lead, a grid of them (wrap), or the list. */
+  const [layout, setLayout] = useState<"row" | "grid" | "list">("row");
+  const narrow = layout === "list";
+  const grid = layout === "grid";
   const [open, setOpen] = useState<string | null>(null);
   const still = useReducedMotion();
   const agents = useMemo(() => all(lead), [lead]);
@@ -104,12 +127,18 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
   useLayoutEffect(() => {
     const el = tree.current;
     if (!el) return;
-    const fit = () => setNarrow(!!stacked || el.clientWidth < Math.max(1, kids.length) * 244 - 8);
+    const fit = () => {
+      const w = el.clientWidth;
+      if (!stacked && w >= Math.max(1, kids.length) * 244 - 8) return setLayout("row");
+      // Two columns of cards at 200 or more, 10 apart, beside the trunk's 28: a grid of two per row (agent-viz.css .viz-crew-grid);
+      // else the list.
+      setLayout(wrap && kids.length > 1 && w - 28 >= 2 * 200 + 10 ? "grid" : "list");
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [kids.length, stacked]);
+  }, [kids.length, stacked, wrap]);
 
   // The connectors, read off where the cards are: the lead's trunk down to a bus and into each column; an elbow from a card's
   // foot into each agent indented under it.
@@ -133,7 +162,21 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
       };
       const walk = (p: CrewAgent, depth: number) => {
         for (const c of p.children ?? []) {
-          if (depth === 0 && !narrow) {
+          if (depth === 0 && grid) {
+            // From the centred lead's foot down to the gap above the first row, and into each card there; a later row by a trunk
+            // in the left margin, along the gap above it (Arun, 2026-11-30: "center the top (lead agent card)").
+            const a = at(p.id);
+            const b = at(c.id);
+            const rows = (p.children ?? []).map((k) => at(k.id)).filter((r): r is NonNullable<typeof r> => !!r);
+            if (a && b && rows.length) {
+              const top = Math.min(...rows.map((r) => r.t));
+              const bus1 = top - 9;
+              const bus = b.t - 9;
+              const lane = Math.min(...rows.map((r) => r.l)) - 14;
+              const pts: [number, number][] = Math.abs(b.t - top) < 2 ? [[a.cx, a.b], [a.cx, bus1], [b.cx, bus1], [b.cx, b.t]] : [[a.cx, a.b], [a.cx, bus1], [lane, bus1], [lane, bus], [b.cx, bus], [b.cx, b.t]];
+              out.push({ from: p.id, to: c.id, color: p.color, dot: [a.cx, a.b], d: rounded(pts, R) });
+            }
+          } else if (depth === 0 && !narrow) {
             const a = at(p.id);
             const b = at(c.id);
             if (a && b) {
@@ -156,11 +199,11 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
     ro.observe(el);
     for (const c of cards.current.values()) ro.observe(c);
     return () => ro.disconnect();
-  }, [lead, narrow]);
+  }, [lead, layout]);
 
   const ref = (id: string) => (n: HTMLElement | null) => void (n ? cards.current.set(id, n) : cards.current.delete(id));
   const card = (a: CrewAgent, kind: "lead" | "child" | "sub") => (
-    <CrewCard key={a.id} a={a} kind={kind} words={words} lit={lit[a.id]} from={narrow || kind === "sub" ? "left" : "top"} open={open === a.id} onOpen={() => setOpen(open === a.id ? null : a.id)} onClose={() => setOpen(null)} cardRef={ref(a.id)} />
+    <CrewCard key={a.id} a={a} kind={kind} tight={!!wrap} words={words} lit={lit[a.id]} from={narrow || (kind === "sub" && !grid) ? "left" : "top"} open={open === a.id} onOpen={() => setOpen(open === a.id ? null : a.id)} onClose={() => setOpen(null)} cardRef={ref(a.id)} />
   );
   const sub = (a: CrewAgent): ReactNode =>
     a.children?.length ? (
@@ -206,7 +249,7 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
           </span>
         </header>
       )}
-      <div className="viz-crew-tree" data-narrow={narrow || undefined} ref={tree} role="tree" aria-label={title}>
+      <div className="viz-crew-tree" data-narrow={narrow || undefined} data-grid={grid || undefined} ref={tree} role="tree" aria-label={title}>
         <svg className="viz-wires" width={size.w} height={size.h} aria-hidden="true">
           {edges.map((e) => (
             <path key={`${e.from}>${e.to}`} className="viz-wire" data-c={e.color} d={e.d} />
@@ -221,10 +264,10 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
         <div className="viz-crew-item lead" role="treeitem" aria-selected={false} aria-expanded={kids.length ? true : undefined}>
           {card(lead, "lead")}
           {kids.length > 0 && (
-            <div className={narrow ? "viz-crew-sub" : "viz-crew-row"} role="group">
+            <div className={grid ? "viz-crew-grid" : narrow ? "viz-crew-sub" : "viz-crew-row"} role="group">
               {kids.map((c) => (
-                <div key={c.id} className="viz-crew-item col" role="treeitem" aria-selected={false}>
-                  {card(c, narrow ? "sub" : "child")}
+                <div key={c.id} className={grid ? "viz-crew-item" : "viz-crew-item col"} role="treeitem" aria-selected={false}>
+                  {card(c, narrow || grid ? "sub" : "child")}
                   {sub(c)}
                 </div>
               ))}
@@ -236,7 +279,8 @@ export function AgentCrew({ lead, title, titleIcon, projects, onProject, words, 
   );
 }
 
-function CrewCard({ a, kind, words, lit, from, open, onOpen, onClose, cardRef }: { a: CrewAgent; kind: "lead" | "child" | "sub"; words?: Partial<Record<VizStatus, string>>; lit?: number; from: "top" | "left"; open: boolean; onOpen: () => void; onClose: () => void; cardRef: (n: HTMLElement | null) => void }) {
+function CrewCard({ a, kind, tight, words, lit, from, open, onOpen, onClose, cardRef }: { a: CrewAgent; kind: "lead" | "child" | "sub"; /** In a subagents card (wrap): its state as its mark alone, the spinning circle with no "Working" beside it, so its name has the
+   *  width (Arun, 2026-11-30: "get rid of the working text and just keep the circle thing"). */ tight?: boolean; words?: Partial<Record<VizStatus, string>>; lit?: number; from: "top" | "left"; open: boolean; onOpen: () => void; onClose: () => void; cardRef: (n: HTMLElement | null) => void }) {
   const anchor = useRef<HTMLButtonElement | null>(null);
   const small = kind === "sub" && !a.children?.length && !a.tools?.length && !a.model;
   const pct = a.context ? Math.min(100, Math.max(1.5, (a.context.used / Math.max(1, a.context.max)) * 100)) : 0;
@@ -265,7 +309,7 @@ function CrewCard({ a, kind, words, lit, from, open, onOpen, onClose, cardRef }:
             <span className="viz-name">{a.name}</span>
             {a.model && a.model !== a.name && <span className="viz-model">{a.model}</span>}
           </span>
-          <VizChip status={a.status} words={words} bare={small} />
+          <VizChip status={a.status} words={words} bare={small || tight} />
         </span>
         {a.doing && (
           <Shine on={a.status === "working"} className="viz-crew-doing">

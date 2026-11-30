@@ -71,6 +71,7 @@ const ColumnRewind = lazy(() => import("./ide/rewind-column.js"));
 import { TeamHeaderControls } from "./TeamControls.js";
 import { taskCount } from "./task-count.js";
 import TaskBoard from "./TaskBoard.js";
+import type { Streaming } from "../step-words.js";
 import { ALL, AgentsContext, agentKey, agentsStore, focusAgent, focusedAgent, jumpToNeeds, nextKey, openedAt, setColumns, syncAddress, useAgents, useColumns, useFocusedAgent, useSeen } from "./agentFocus.js";
 import { AGENT_DRAG, closeColumn, dropAgent, evenWidths, fitColumns, maxColumns, pickInColumn, resizeAt, unreadByLane } from "./agentNav.js";
 import { agentLook, laneLabel } from "./handoff-ui.js";
@@ -493,7 +494,8 @@ export function SessionView({
   }, [invites]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // What each agent is streaming now (its words or its thinking, never logged): the side panel and the sidebar say so as the reply does.
-  const streamingLanes = Object.entries(s.streams).flatMap(([l, x]) => (x.text ? [`${l}:text`] : x.reasoning ? [`${l}:reasoning`] : [])).join();
+  // Each streaming lane and what it streams, a step it is writing out first ("tool:" and its words), one per line: a key for the memos below.
+  const streamingLanes = Object.entries(s.streams).flatMap(([l, x]) => (x.tool ? [`${l}\ttool:${x.tool}`] : x.text ? [`${l}\ttext`] : x.reasoning ? [`${l}\treasoning`] : [])).join("\n");
   // Tab-title badge when this person is needed: the agent asked them, or someone wants control.
   const attention =
     s.state && s.me
@@ -563,7 +565,7 @@ export function SessionView({
   // Every agent's state, worked out once here for the rail, the status bar, the needs-you count and ⌘J alike, so no two
   // places can say different things about the same agent.
   const shownState = replayState ?? s.state;
-  const hubAgents = useMemo(() => (shownState ? hubOf(shownState, shownEvents, s.me?.id ?? "", (l) => { const on = streamingLanes.split(","); return on.includes(`${l}:text`) ? "text" : on.includes(`${l}:reasoning`) ? "reasoning" : null; }).agents : []), [shownState, shownEvents, s.me?.id, streamingLanes]);
+  const hubAgents = useMemo(() => (shownState ? hubOf(shownState, shownEvents, s.me?.id ?? "", (l) => (streamingLanes.split("\n").find((x) => x.startsWith(`${l}\t`))?.slice(l.length + 1) as Streaming | undefined) ?? null).agents : []), [shownState, shownEvents, s.me?.id, streamingLanes]);
   // What reads the agents below gets them from this store (agentFocus.ts AgentsStore): the same one for good, filled here.
   const agentsHere = useMemo(agentsStore, []);
   agentsHere.put(hubAgents);

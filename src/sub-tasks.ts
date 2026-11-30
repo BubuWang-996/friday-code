@@ -44,6 +44,19 @@ export function subTasksOf(events: SessionEvent[]): SubTask[] {
       for (const [k, t] of all) if (t.lane === lane && t.status === "running" && !t.background) all.set(k, { ...t, status: "stopped", end: e.ts });
       continue;
     }
+    // A turn that ended leaves nothing it sent off at work but its background work: a subagent it waited on is back, though its
+    // tool never said so. One that ended on an error (the server restarting, the tool crashing) took all of it down, background
+    // work too. A spinner turned for days on 20 tasks no tool reported again (Arun, 2026-11-29: "read my logs").
+    if (e.body.type === "run.ended") {
+      const lane = e.lane ?? MAIN_LANE;
+      const failed = e.body.outcome === "error";
+      for (const [k, t] of all) {
+        if (t.lane !== lane || t.status !== "running") continue;
+        if (failed) all.set(k, { ...t, status: "stopped", end: e.ts });
+        else if (!t.background) all.set(k, { ...t, status: "done", end: e.ts });
+      }
+      continue;
+    }
     if (e.body.type !== "agent.task") continue;
     const b = e.body;
     const lane = e.lane ?? MAIN_LANE;

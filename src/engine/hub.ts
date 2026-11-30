@@ -1980,8 +1980,10 @@ class LaneHost {
       return;
     }
     if (m.kind === "delta" && this.turn && typeof m.text === "string") {
-      if (m.channel !== "reasoning") this.draft = (this.draft + m.text).slice(-MAX_TEXT);
-      void this.bus.publish(this.sid, { kind: "delta", text: m.text.slice(0, MAX_DELTA), channel: m.channel === "reasoning" ? "reasoning" : "text", ...(this.lane !== MAIN_LANE ? { lane: this.lane } : {}) }).catch(() => {});
+      // A step it is still writing out ("tool") is a status, not its words: never part of its draft.
+      const channel = m.channel === "reasoning" || m.channel === "tool" ? m.channel : "text";
+      if (channel === "text") this.draft = (this.draft + m.text).slice(-MAX_TEXT);
+      void this.bus.publish(this.sid, { kind: "delta", text: m.text.slice(0, MAX_DELTA), channel, ...(this.lane !== MAIN_LANE ? { lane: this.lane } : {}) }).catch(() => {});
     } else if (m.kind === "event" && (this.turn || !this.info.tool || (m.body as { type?: unknown } | undefined)?.type === "agent.diff")) {
       const body = cleanBody(m.body);
       if (body?.type === "agent.message") {

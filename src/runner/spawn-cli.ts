@@ -464,6 +464,13 @@ export class WarmClaude {
 `);
     const background = new Set<string>();
     let settle: ReturnType<typeof setTimeout> | undefined;
+    /**
+     * Per turn: whether it has said, thought or done anything yet, the tasks it started, and whether it was told of one it didn't (a
+     * background workflow an earlier session left unfinished). Claude Code answers that notice with a turn of its own, closed with
+     * nothing said, before it reads the person's message: ended there, the answer to the message came after the turn and went to
+     * nobody (Arun, 2026-11-29, "Gemma 3 12B" marked picked up and never answered, twice in one session).
+     */
+    const seen = new WeakMap<object, { said: boolean; started: Set<string>; notice: boolean }>();
     const parse = (l: string): Record<string, any> | null => {
       try {
         return JSON.parse(l);
@@ -488,6 +495,14 @@ export class WarmClaude {
       }
       const t = this.turn;
       if (!t || t.over || t.prompt === null) return;
+      let mine = seen.get(t);
+      if (!mine) seen.set(t, (mine = { said: false, started: new Set(), notice: false }));
+      if (l.includes('"system"') && l.includes('"task_')) {
+        const m = parse(l);
+        if (m?.subtype === "task_started" && typeof m.task_id === "string") mine.started.add(m.task_id);
+        else if (m?.subtype === "task_notification" && typeof m.task_id === "string" && !mine.started.has(m.task_id)) mine.notice = true;
+      }
+      if ((l.includes('"assistant"') || l.includes('"text_delta"') || l.includes('"thinking_delta"') || l.includes('"input_json_delta"')) && !l.includes('"parent_tool_use_id":"')) mine.said = true;
       // What it read, said back (--replay-user-messages): Friday's own words, not the turn's output. One sent mid-turn is read now.
       if (l.includes('"type":"user"')) {
         const m = parse(l);
@@ -529,6 +544,22 @@ export class WarmClaude {
       if (m?.type !== "result") return;
       if (background.size && !m.is_error) {
         t.held = true;
+        return;
+      }
+      // Closed only for word of an earlier session's task: its answer to the message is still to come. Held for it, and ended as
+      // any held turn is if it then says nothing.
+      if (mine.notice && !mine.said && !m.is_error) {
+        mine.notice = false;
+        t.held = true;
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          if (this.turn !== t || t.over || background.size) return;
+          t.line(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "", session_id: "" }));
+          this.turn = null;
+          t.end(0, null);
+          this.rest();
+        }, SETTLE_MS);
+        settle.unref?.();
         return;
       }
       clearTimeout(settle);

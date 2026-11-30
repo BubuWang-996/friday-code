@@ -34,8 +34,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/dass";
 import { Count, Dot, Tip, type DotState } from "@/components/dass/page-bits";
 
-/** The week as stat cards over the foot (BoardWeek.tsx): loaded when it is shown. */
-const BoardWeek = lazy(() => import("./BoardWeek.js"));
 /** Every Captain and its threads side by side (agent-viz/places.tsx, Agent Fleet): the board's Captains view, loaded when picked. */
 const CaptainFleet = lazy(() => import("./components/agent-viz/places.js").then((m) => ({ default: m.CaptainFleet })));
 /** While you were away, once, over the board (BoardAway.tsx). */
@@ -1100,13 +1098,8 @@ export function Board({ identity, recents, projects, onOpen: openAgents, onNew, 
           </>
         )}
 
-        {/* The week as numbers that move, over the foot; the server's week carries its days beside the three numbers. */}
-        {/* The week's cards sit under the lanes; the Timeline fills the page to its foot, which keeps the week's line. */}
-        {view === "board" && !fleet && (
-          <Suspense fallback={null}>
-            <BoardWeek week={week as WeekStats | null} />
-          </Suspense>
-        )}
+        {/* No week's numbers over the foot: shipped, runs and the median wait, each with its change, said nothing to act on (Arun,
+            2026-11-30: "get rid of this in the agent board"). The status bar keeps the week in a line. */}
 
         {/* As in a session: the week and whether the board is live on the left, the keys on the right. */}
         <footer className="status-bar bd-status-bar mx-[-24px]! max-[640px]:mx-[-16px]!" aria-label="Agent Board status">

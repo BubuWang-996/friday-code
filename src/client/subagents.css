@@ -63,3 +63,12 @@ html:not(.dark) .subs-modal-scrim { background: rgb(0 0 0 / .24); }
 .subs-modal .subs-pop-head > span { margin-left: 0; }
 .subs-modal .subs-pop-head > b + span { margin-left: auto; }
 .subs-pop.subs-modal { height: auto; min-height: 260px; max-height: min(640px, calc(100vh - 96px)); }
+
+/* At the chat's foot (SubagentsDock): the reply's card, opened while they work, its agents in a grid so all of them show with no
+   scroll of its own; folded by a press, a step now on its line. */
+/* At the chat's foot, as wide as a reply, under the last one, and still there as the chat scrolls: it doesn't follow the view
+   (Arun, 2026-11-30: "make sure this doesnt move along as you scroll", over a reply's words it covered while sticky). */
+.subs-dock { margin: 4px 0 12px; }
+.subs-dock > .subs { margin: 0; box-shadow: var(--shadow-sm, var(--shadow-xs)), var(--edge); }
+
+.subs-live { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font-size: 12.5px; }

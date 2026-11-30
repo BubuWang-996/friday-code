@@ -122,7 +122,7 @@ export function SessionCrew({ tasks, agentOf, onJump, lane: picked }: { tasks: S
   const at = want && lanes.includes(want) ? want : lanes[0];
   if (!at) return null;
   const crew = crewOf(at);
-  if (picked !== undefined) return <AgentCrew {...crew} label="Each agent's subagents" className="viz-in-tray" bare stacked />;
+  if (picked !== undefined) return <AgentCrew {...crew} label="Each agent's subagents" className="viz-in-tray" bare stacked wrap />;
   return (
     <AgentCrew
       {...crew}
@@ -161,5 +161,5 @@ export function ReplyCrew({ rows, lead }: { rows: { key: string; description: st
   const STATE = { working: "running", review: "running", done: "done", blocked: "error", open: "stopped" } as const;
   const tasks = rows.map((r) => ({ key: r.key, lane: "lead", description: r.description, ...(r.agentType ? { agentType: r.agentType } : {}), status: STATE[r.state], ...(r.summary ? { summary: r.summary } : {}), ...(r.doing ? { doing: r.doing } : {}), ...(r.steps ? { steps: r.steps } : {}), start: r.start ?? now, ...(r.end ? { end: r.end } : {}), seq: 0 }));
   const { crewOf } = sessionCrews(tasks, () => lead, { now, marks, names });
-  return <AgentCrew {...crewOf("lead")} titleIcon={<Icon name="gitFork" size={14} />} label={`${lead.name}'s subagents`} className="viz-in-tray" bare stacked />;
+  return <AgentCrew {...crewOf("lead")} titleIcon={<Icon name="gitFork" size={14} />} label={`${lead.name}'s subagents`} className="viz-in-tray" bare stacked wrap />;
 }

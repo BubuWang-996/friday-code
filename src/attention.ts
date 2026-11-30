@@ -6,7 +6,7 @@ import { carriedOn, planLimitHit } from "./limit-reset.js";
 import { laneName } from "./session/core.js";
 import { driverOf, taskAllowApplies, questionsTo, requestsTo, roleOf, runOf, type SessionState } from "./session/projection.js";
 import { MAIN_LANE, type EngineTool } from "./types.js";
-import { livePhase, type LivePhase, type Streaming } from "./step-words.js";
+import { draftingOf, livePhase, type LivePhase, type Streaming } from "./step-words.js";
 
 /**
  * What is waiting on one person, across the sessions they are in.
@@ -213,7 +213,7 @@ export interface Crew {
    * plan short ("short"). While it works, `doing` is its latest step and `heardAt` when it last said anything; stopped on an error,
    * `why` is the error's first line and `plain` what it means; out of usage, `until` when it lifts.
    */
-  agents: { lane: string; name: string; tool?: EngineTool; /** Friday's own agent's face (agent-face.ts), the same one its tab and its replies wear. */ face?: number; state: CrewState; word: string; /** Held up on the person asking: only then is it amber. */ you?: true; plan?: string; /** Its plan, done of all, whatever state it is in (the phone's Live Activity bar). */ steps?: { done: number; of: number }; /** Its last words, once it isn't working. */ said?: string; doing?: { name: string; target?: string }; /** Working with no step under way: where it is between steps (step-words.ts liveWords). */ phase?: LivePhase; heardAt?: number; why?: string; plain?: string; until?: number | null }[];
+  agents: { lane: string; name: string; tool?: EngineTool; /** Friday's own agent's face (agent-face.ts), the same one its tab and its replies wear. */ face?: number; state: CrewState; word: string; /** Held up on the person asking: only then is it amber. */ you?: true; plan?: string; /** Its plan, done of all, whatever state it is in (the phone's Live Activity bar). */ steps?: { done: number; of: number }; /** Its last words, once it isn't working. */ said?: string; doing?: { name: string; target?: string }; /** Working with no step under way: where it is between steps (step-words.ts liveWords). */ phase?: LivePhase; /** The step it is writing out, in words, while `phase` is "drafting". */ drafting?: string; heardAt?: number; why?: string; plain?: string; until?: number | null }[];
   /** A crew mate has its work now (crew.handed): "Kit is on it", and the lanes it works on it in here, for one handed before it went to the crew mate's own thread (crew-carry.ts). */
   handed?: string;
   handedLanes?: string[];
@@ -247,7 +247,7 @@ export function crewOf(state: SessionState, hostUp?: (hostId: string) => boolean
     const phase: LivePhase | undefined = st !== "working" || doing ? undefined : livePhase(!!out, live);
     const heard = st === "working" ? heardOf(state, lane) : undefined;
     const why = now.error?.raw.trim().split(/\r?\n/)[0]?.slice(0, 160);
-    return { lane, name: laneName(state, lane), ...(engine?.tool ? { tool: engine.tool } : { face: faceIndex(state, lane) }), state: st, word: now.word, ...(now.needsYou ? { you: true as const } : {}), ...(st === "short" && plan ? { plan: `${plan.done} of ${plan.of}` } : {}), ...(plan && plan.of > 0 ? { steps: { done: plan.done, of: plan.of } } : {}), ...(st !== "working" && state.said?.[lane] ? { said: state.said[lane]!.slice(0, 200) } : {}), ...(doing ? { doing } : {}), ...(phase ? { phase } : {}), ...(heard ? { heardAt: heard } : {}), ...(now.error ? { plain: now.error.plain, ...(why ? { why } : {}) } : {}), ...(now.until !== undefined ? { until: now.until } : {}) };
+    return { lane, name: laneName(state, lane), ...(engine?.tool ? { tool: engine.tool } : { face: faceIndex(state, lane) }), state: st, word: now.word, ...(now.needsYou ? { you: true as const } : {}), ...(st === "short" && plan ? { plan: `${plan.done} of ${plan.of}` } : {}), ...(plan && plan.of > 0 ? { steps: { done: plan.done, of: plan.of } } : {}), ...(st !== "working" && state.said?.[lane] ? { said: state.said[lane]!.slice(0, 200) } : {}), ...(doing ? { doing } : {}), ...(phase ? { phase } : {}), ...(phase === "drafting" ? { drafting: draftingOf(live) } : {}), ...(heard ? { heardAt: heard } : {}), ...(now.error ? { plain: now.error.plain, ...(why ? { why } : {}) } : {}), ...(now.until !== undefined ? { until: now.until } : {}) };
   });
   // A lane handed on to a crew mate: the row's own line says who has it, no badge of its own (Code and Crew, connected, 2026-11-13:
   // "The sidebar row says 'Kit is on it'").

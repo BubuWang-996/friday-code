@@ -172,7 +172,8 @@ test("a call announced before its input (OpenCode) is drawn once it says what it
   const a = agent({ mode: "full" });
   a.say({ id: 0, result: {} });
   a.say({ id: a.last().id, result: { sessionId: "s1" } });
-  assert.deepEqual(a.update({ sessionUpdate: "tool_call", toolCallId: "b", title: "bash", kind: "execute", status: "pending", rawInput: { cwd: "/work/repo" } }), []);
+  // Until then it is said as the step being written (step-words.ts draftingWords), where the line said it was thinking.
+  assert.deepEqual(a.update({ sessionUpdate: "tool_call", toolCallId: "b", title: "bash", kind: "execute", status: "pending", rawInput: { cwd: "/work/repo" } }), [{ kind: "delta", channel: "tool", text: "Writing a command" }]);
   const drawn = a.update({ sessionUpdate: "tool_call_update", toolCallId: "b", status: "in_progress", title: "ls -la", rawInput: { command: "ls -la", cwd: "/work/repo" } });
   assert.deepEqual(JSON.parse((drawn[0] as Extract<AdapterOut, { kind: "message" }>).toolCalls[0]!.arguments), { command: "ls -la" });
   assert.deepEqual(a.update({ sessionUpdate: "tool_call_update", toolCallId: "b", status: "in_progress", rawInput: { command: "ls -la" } }), [], "drawn once");

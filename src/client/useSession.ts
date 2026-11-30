@@ -39,7 +39,8 @@ type ServerMsg =
   /** The rest of the log after a hello that carried only its newest events (`tail`), sent when the page asks for it. */
   | { kind: "earlier"; events: SessionEvent[]; more?: boolean }
   | { kind: "event"; event: SessionEvent }
-  | { kind: "delta"; text: string; channel?: "text" | "reasoning"; lane?: string }
+  /** "tool": the step it is writing out, in words (step-words.ts draftingWords), replacing the last. */
+  | { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; lane?: string }
   /** A coding tool's change set while its turn runs, logged only as the turn ends. */
   | { kind: "diff"; base: string; files: DiffFile[]; lane?: string }
   | { kind: "pong" }
@@ -50,7 +51,8 @@ type ServerMsg =
   /** Said just before the server closes the socket, because the hosted server's proxy drops a close's own code and reason. */
   | { kind: "closing"; code: number; reason: string };
 
-export type Streams = Record<string, { text: string; reasoning: string }>;
+/** `tool`: the step it is writing out now, in words ("Writing instructions for 9 subagents"), until its words or the step itself come. */
+export type Streams = Record<string, { text: string; reasoning: string; tool?: string }>;
 
 /**
  * What each agent is typing, after one more message from the server.
@@ -59,10 +61,12 @@ export type Streams = Record<string, { text: string; reasoning: string }>;
  * and an agent finishing (a message, the run ending, a pause or cancel) closes only its own stream, so the
  * other agent's half-written answer stays on screen.
  */
-export function streamsAfter(streams: Streams, m: { kind: "delta"; text: string; channel?: "text" | "reasoning"; lane?: string } | { kind: "event"; event: { lane?: string; body: { type: string } } }): Streams {
+export function streamsAfter(streams: Streams, m: { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; lane?: string } | { kind: "event"; event: { lane?: string; body: { type: string } } }): Streams {
   if (m.kind === "delta") {
     const lane = m.lane ?? MAIN_LANE;
-    const cur = streams[lane] ?? { text: "", reasoning: "" };
+    const { tool: _was, ...cur } = streams[lane] ?? { text: "", reasoning: "" };
+    // A step being written out replaces the last one said; its words or thinking after it mean it is done writing it.
+    if (m.channel === "tool") return { ...streams, [lane]: { ...cur, tool: m.text } };
     return { ...streams, [lane]: m.channel === "reasoning" ? { ...cur, reasoning: cur.reasoning + m.text } : { ...cur, text: cur.text + m.text } };
   }
   const t = m.event.body.type;
@@ -87,7 +91,7 @@ const typingOf = (sid: string) => {
 /** What the session around the streams shows of them: which lanes are typing, and whether thinking or answering. */
 const shapeOf = (s: Streams) =>
   Object.entries(s)
-    .map(([lane, x]) => `${lane}:${x.text ? "t" : ""}${x.reasoning ? "r" : ""}`)
+    .map(([lane, x]) => `${lane}:${x.text ? "t" : ""}${x.reasoning ? "r" : ""}${x.tool ? `d${x.tool}` : ""}`)
     .join();
 
 /**

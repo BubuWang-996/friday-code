@@ -97,20 +97,70 @@ export const SUBAGENT = /^(task|agent|spawn_agent|subagent)$/i;
  * and fix these problems"): the sidebar's row, the side panel's agent, the thread card, the Agent Board and the reply's own live
  * line. Started and nothing heard yet; its step back and it deciding what next; or only writing its answer, with no step under way.
  */
-export type LivePhase = "starting" | "thinking" | "writing";
-export const LIVE_WORDS: Record<LivePhase, string> = { starting: "Getting started", thinking: "Thinking about what to do next", writing: "Writing its answer" };
+export type LivePhase = "starting" | "thinking" | "writing" | "drafting";
+export const LIVE_WORDS: Record<LivePhase, string> = { starting: "Getting started", thinking: "Thinking about what to do next", writing: "Writing its answer", drafting: "Writing its next step" };
 
-/** What a lane's agent is streaming of its current message now: its words, its thinking, or nothing (bus.ts streamingNow). */
-export type Streaming = "text" | "reasoning" | null;
+/**
+ * What a lane's agent is streaming of its current message now: its words, its thinking, a step it is still writing out ("tool:" and
+ * what that step is, in words: draftingWords), or nothing (bus.ts streamingNow).
+ */
+export type Streaming = "text" | "reasoning" | `tool:${string}` | null;
 
-/** Where a working agent with no step under way is: writing words, thinking (aloud, or with its step back), or not heard from yet. */
+/** The step a streaming agent is writing out, in words ("Writing instructions for 9 subagents"), or "" when it isn't writing one. */
+export const draftingOf = (s: Streaming | undefined): string => (s?.startsWith("tool:") ? s.slice(5) : "");
+
+/** Where a working agent with no step under way is: writing words, writing out a step, thinking (aloud, or with its step back), or not heard from yet. */
 export function livePhase(spoke: boolean, streaming: Streaming): LivePhase {
-  return streaming === "text" ? "writing" : streaming === "reasoning" || spoke ? "thinking" : "starting";
+  return streaming === "text" ? "writing" : draftingOf(streaming) ? "drafting" : streaming === "reasoning" || spoke ? "thinking" : "starting";
 }
 
 /** A working agent's words: its step under way, else where it is between steps (LIVE_WORDS). The one wording every place reads. */
-export function liveWords(a: { doing?: { name: string; target?: string } | undefined; phase?: LivePhase | undefined }): string {
-  return a.doing ? doingWords(a.doing) : LIVE_WORDS[a.phase ?? "starting"];
+export function liveWords(a: { doing?: { name: string; target?: string } | undefined; phase?: LivePhase | undefined; drafting?: string | undefined }): string {
+  return a.doing ? doingWords(a.doing) : a.phase === "drafting" && a.drafting ? a.drafting : LIVE_WORDS[a.phase ?? "starting"];
+}
+
+/**
+ * A step a coding tool is still writing out, in words, from its tool's name and the part of its input streamed so far (Arun,
+ * 2026-11-29: "we need better working states instead of just thinking about what to do next"). A model writes a long step's input
+ * for minutes (nine subagents' instructions, a whole new file) and nothing reaches the log until it is done, so the line said
+ * "Thinking about what to do next" all that time. `n` is how many subagents this message has sent off so far, this one included.
+ * Only steps that can take a while to write are said; a read or a search is written in a moment and then said as itself. "" for those.
+ */
+export function draftingWords(tool: string, partial: string, n = 1): string {
+  const field = (k: string) => {
+    const m = new RegExp(`"${k}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(partial);
+    if (!m) return "";
+    try {
+      return (JSON.parse(`"${m[1]}"`) as string).replace(/\s+/g, " ").trim();
+    } catch {
+      return "";
+    }
+  };
+  const file = () => (field("file_path") || field("notebook_path") || field("path")).split(/[\\/]/).filter(Boolean).pop() ?? "";
+  // Each tool's own names for the same steps: Claude Code's, Codex's and Pi's (lower case), and the ACP kinds.
+  const t = tool.toLowerCase();
+  if (/^(write|write_file|create_file)$/.test(t)) tool = "Write";
+  else if (/^(edit|multiedit|notebookedit|edit_file|str_replace|apply_patch|patch)$/.test(t)) tool = tool === "NotebookEdit" ? tool : "Edit";
+  else if (/^(bash|powershell|shell|run_command|execute)$/.test(t)) tool = "Bash";
+  else if (/^(subagent|spawn_agent)$/.test(t)) tool = "Agent";
+  if (/^(task|agent)$/i.test(tool)) {
+    if (n > 1) return `Writing instructions for ${n} subagents`;
+    const what = field("description");
+    return what ? `Briefing a subagent: ${cut(what, 40)}` : "Writing instructions for a subagent";
+  }
+  if (tool === "Write") return file() ? `Writing ${cut(file(), 48)}` : "Writing a file";
+  if (tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return file() ? `Writing a change to ${cut(file(), 40)}` : "Writing a change";
+  if (tool === "Bash" || tool === "PowerShell") return "Writing a command";
+  if (tool === "TodoWrite") return "Updating its plan";
+  if (tool === "ExitPlanMode") return "Writing its plan";
+  return "";
+}
+
+/** A change a tool is still writing to these files, in words: "Writing a change to cart.ts", "Writing changes to 3 files". */
+export function draftingFiles(paths: readonly string[]): string {
+  const names = [...new Set(paths.map((p) => p.split(/[\\/]/).filter(Boolean).pop() ?? "").filter(Boolean))];
+  if (names.length > 1) return `Writing changes to ${names.length} files`;
+  return names[0] ? `Writing a change to ${cut(names[0], 40)}` : "Writing a change";
 }
 
 /** "4m", "1h 5m": how long something has been quiet, rounded down so it never says more than it knows. */

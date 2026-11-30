@@ -1,6 +1,6 @@
 import { MAIN_LANE, type SessionEvent, type ToolCall } from "./types.js";
 import { limitHit } from "./limit-reset.js";
-import { callDoing, doingWords, LIVE_WORDS, livePhase, type Streaming } from "./step-words.js";
+import { callDoing, doingWords, draftingOf, liveWords, livePhase, type Streaming } from "./step-words.js";
 
 /**
  * What an agent is doing right now, in a few words.
@@ -122,11 +122,14 @@ export function doingNow(events: SessionEvent[], lane: string, /** What it is st
   const steps = mine.filter((e) => e.body.type === "agent.message").length;
   const last = [...mine].reverse().find((e) => e.body.type === "agent.message");
   // Said in the one set of words every place says them (step-words.ts liveWords): the sidebar, the side panel, the board, the reply.
-  if (!last || last.body.type !== "agent.message") return { text: LIVE_WORDS[livePhase(false, streaming)], ts: mine[0]!.ts, steps: 0 };
+  // A step it is writing out says what it is ("Writing instructions for 9 subagents"), the same words as the reply's line.
+  const between = (spoke: boolean) => liveWords({ phase: livePhase(spoke, streaming), drafting: draftingOf(streaming) });
+  if (!last || last.body.type !== "agent.message") return { text: between(false), ts: mine[0]!.ts, steps: 0 };
   // Its words streaming beat a step that still looks under way, as the reply's own line has it (client/run-line.tsx).
-  if (streaming === "text") return { text: LIVE_WORDS.writing, ts: last.ts, steps };
+  if (streaming === "text") return { text: between(true), ts: last.ts, steps };
   const calls = last.body.toolCalls;
-  if (!calls.length) return { text: last.body.text.trim() ? LIVE_WORDS.writing : LIVE_WORDS.thinking, ts: last.ts, steps };
+  // Its thinking streaming after words it already said is it thinking, not still writing them.
+  if (!calls.length) return { text: draftingOf(streaming) ? between(true) : streaming !== "reasoning" && last.body.text.trim() ? liveWords({ phase: "writing" }) : liveWords({ phase: "thinking" }), ts: last.ts, steps };
   const answered = new Set(mine.filter((e) => e.body.type === "tool.result").map((e) => (e.body as { callId: string }).callId));
   const inFlight = calls.filter((c) => !answered.has(c.id));
   const pick = inFlight.at(-1);
@@ -139,7 +142,7 @@ export function doingNow(events: SessionEvent[], lane: string, /** What it is st
   }
   if (pick) return { text: doingWords(callDoing(pick)), ts: last.ts, steps };
   // Everything it asked for has come back: writing its answer when its words are coming, else deciding what next.
-  return { text: LIVE_WORDS[livePhase(true, streaming)], ts: mine.at(-1)!.ts, steps };
+  return { text: between(true), ts: mine.at(-1)!.ts, steps };
 }
 
 /**

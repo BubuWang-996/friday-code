@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Devin 的開源替代方案。</strong><br/>
-  Friday 是你的專屬 AI 工程師。交給它一個任務。它會規劃工作，分給 Claude Code、Codex 以及另外 20 款 AI 程式代理，檢查結果，一直做到完成。免費，在你自己的電腦上執行，用你已經付費的訂閱。
+  <strong>一個 App，管好你所有的 AI 程式代理。</strong><br/>
+  Claude Code、Codex、Cursor 以及另外 19 款工具，直接用你已經付費的訂閱。讓它們並排執行，或交給它們一項任務：它們會分工、互相審查，一個用完額度時另一個接手。免費開源，在你自己的電腦上執行。
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <b>繁體中文</b> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

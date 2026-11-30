@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Devin의 오픈소스 대안.</strong><br/>
-  Friday는 나만의 AI 엔지니어입니다. 작업을 맡기기만 하세요. 일을 계획하고, Claude Code, Codex 외 20종의 코딩 에이전트에 나눠 주고, 결과를 확인하며, 끝날 때까지 계속합니다. 무료이며, 내 컴퓨터에서, 이미 결제 중인 구독 그대로 돌아갑니다.
+  <strong>모든 코딩 에이전트를 하나의 앱에서.</strong><br/>
+  Claude Code, Codex, Cursor 외 19종을 이미 결제 중인 구독 그대로 씁니다. 나란히 함께 돌리거나, 일을 통째로 맡길 수 있습니다. 맡기면 에이전트끼리 일을 나누고, 서로의 작업을 리뷰하고, 하나가 사용량이 떨어지면 다른 에이전트가 이어받습니다. 무료 오픈소스이며 내 컴퓨터에서 돌아갑니다.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.vi.md">Tiếng Việt</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

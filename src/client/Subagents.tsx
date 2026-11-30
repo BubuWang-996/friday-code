@@ -187,7 +187,7 @@ function SubRow({ r, now, open, onToggle, onJump }: { r: SubagentRow; now: numbe
  * collapses down when it is all done"): open while any works, folded when none does, and the head opens or folds it by hand,
  * which then stays as it was put.
  */
-export function Subagents({ rows, lead }: { rows: SubagentRow[]; /** The agent that sent them off: the crew's lead. */ lead?: { name: string; tool?: EngineTool } }) {
+export function Subagents({ rows, lead, dock = false }: { rows: SubagentRow[]; /** The agent that sent them off: the crew's lead. */ lead?: { name: string; tool?: EngineTool }; /** Pinned over the box (SubagentsDock): folded to its line until opened, its step now on that line. */ dock?: boolean }) {
   const t = tallyOf(rows);
   const now = useNow(t.working > 0);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -196,15 +196,20 @@ export function Subagents({ rows, lead }: { rows: SubagentRow[]; /** The agent t
   const [shown, setShown] = useState<boolean | null>(null);
   const listId = useId();
   if (!rows.length) return null;
+  // Open while they work, pinned or not (each one's step in sight); folded once they are all back, or by a press.
   const expanded = shown ?? t.working > 0;
+  // Pinned and folded by a press, the line says what one of them is doing now, so it is still worth a glance.
+  const live = dock && !expanded ? rows.find((r) => r.state === "working" && r.doing)?.doing : undefined;
   return (
-    <section className="subs" data-open={expanded} data-crew={(expanded && !!lead) || undefined} aria-label={`${rows.length} subagent${rows.length === 1 ? "" : "s"}: ${t.text}`}>
+    <section className="subs" data-open={expanded} data-dock={dock || undefined} data-crew={(expanded && !!lead) || undefined} aria-label={`${rows.length} subagent${rows.length === 1 ? "" : "s"}: ${t.text}`}>
       <button type="button" className="subs-head" aria-expanded={expanded} aria-controls={listId} title={expanded ? "Fold" : "Show each subagent"} onClick={() => setShown(!expanded)}>
         <span className="subs-icon" aria-hidden="true">
           <Icon name="gitFork" size={14} />
         </span>
-        <span className="subs-title">{rows.length === 1 ? "Subagent" : `${rows.length} subagents`}</span>
-        <span className="subs-state">{t.text}</span>
+        <span className="subs-title">{rows.length === 1 ? (rows[0]!.agentType === "workflow" ? "Workflow" : "Subagent") : `${rows.length} subagents`}</span>
+        {/* One at work with its step on the line: the step says it; "1 working" beside "3 working" said it twice. */}
+        {!(live && rows.length === 1) && <span className="subs-state">{t.text}</span>}
+        {live && <span className="subs-live" title={live}>{live}</span>}
         {rows.length > 1 && <TallyBar rows={rows} />}
         <ChevronDownIcon className="subs-chev size-3.5" aria-hidden="true" />
       </button>
@@ -372,5 +377,33 @@ export function SubagentsTray({ tasks, slot, agentOf }: { tasks: SubTask[]; slot
         )}
     </span>,
     slot,
+  );
+}
+
+/**
+ * The subagents at work now, pinned in the chat over the box (Arun, 2026-11-29: "the subagents thing should be pinned at the bottom
+ * for visibility", "like in the chat i mean pinned"): their card scrolled away with the reply that sent them off as the agent kept
+ * writing under it. Only while one is out, for the agent in view (every agent's when all are shown); what came back stays in each
+ * reply's own card.
+ */
+export function SubagentsDock({ tasks, lane, agentOf }: { tasks: SubTask[]; /** The agent in view, or null for all of them. */ lane: string | null; agentOf: (lane: string) => { name: string; tool?: EngineTool } }) {
+  // Those at work, and those of the same batch already back (sent off since the first still out on their lane), so the tally reads
+  // "2 done, 1 working" rather than losing the ones that finished first.
+  const out = useMemo(() => {
+    const mine = tasks.filter((t) => t.opened && t.agentType !== "command" && (lane === null || t.lane === lane));
+    const since = new Map<string, number>();
+    for (const t of mine) if (t.status === "running") since.set(t.lane, Math.min(since.get(t.lane) ?? Infinity, t.start));
+    // Sent off together means within a couple of minutes of each other: the first sent may be the first back.
+    return mine.filter((t) => since.has(t.lane) && (t.status === "running" || t.start >= since.get(t.lane)! - 120_000));
+  }, [tasks, lane]);
+  const rows = useMemo(() => out.map(subagentRowOf), [out]);
+  const lanes = [...new Set(out.map((t) => t.lane))];
+  if (!rows.length) return null;
+  // One agent's: it leads them. Several agents': no one lead, so the list.
+  const lead = lanes.length === 1 ? agentOf(lanes[0]!) : undefined;
+  return (
+    <div className="subs-dock" role="region" aria-label="Subagents at work">
+      <Subagents rows={rows} dock {...(lead ? { lead } : {})} />
+    </div>
   );
 }

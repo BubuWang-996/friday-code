@@ -9,6 +9,7 @@ import { devNull, homedir } from "node:os";
 import path from "node:path";
 import { codexEffort, ENGINE_EFFORTS, ENGINE_NAMES, TOOL_MODES, type AgentTaskStatus, type EngineEffort, type EngineMode, type EngineTool, type ToolCall } from "../types.js";
 import { testFailedInChain } from "../receipt.js";
+import { draftingFiles, draftingWords } from "../step-words.js";
 import { contains } from "../folder-key.js";
 import { execCli, noteBackground } from "./spawn-cli.js";
 import { accountEnv } from "./accounts.js";
@@ -30,7 +31,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 export type AdapterOut =
   | { kind: "session"; id: string }
-  | { kind: "delta"; text: string; channel: "text" | "reasoning" }
+  /** "tool": a step it is still writing out, said in words (step-words.ts draftingWords); each replaces the last, never joined. */
+  | { kind: "delta"; text: string; channel: "text" | "reasoning" | "tool" }
   | { kind: "message"; text: string; toolCalls: ToolCall[]; reasoning?: string }
   /** `pictures`: the pictures its answer carried (tool-pictures.ts), kept as files by the runner, never sent as they are. */
   | { kind: "result"; callId: string; name: string; output: string; isError: boolean; pictures?: Picture[] }
@@ -465,6 +467,50 @@ export function subagentDoing(t: { name: string; args: Record<string, unknown> }
   }
 }
 
+/**
+ * A Claude Code workflow's progress in a line (its task_progress `workflow_progress`: one entry per phase and per agent, each agent
+ * with its phase and state): the phase under way and how its agents stand, "Review (2 of 3) · 3 working, 1 done" (Arun, 2026-11-29:
+ * "ALSO SUBAGENTS ARE BROKEN AS WELL", its card said "Starting…" the whole run). "" when it says nothing yet.
+ */
+export function workflowDoing(progress: unknown): string {
+  const all: any[] = Array.isArray(progress) ? progress : [];
+  const agents = all.filter((x) => x?.type === "workflow_agent");
+  const phases = all.filter((x) => x?.type === "workflow_phase");
+  if (!agents.length) return "";
+  const done = agents.filter((a) => a.state === "done").length;
+  const failed = agents.filter((a) => a.state === "error").length;
+  const live = agents.filter((a) => a.state !== "done" && a.state !== "error");
+  const at = live.length ? live : agents;
+  const phase = Math.max(...at.map((a) => (typeof a.phaseIndex === "number" ? a.phaseIndex : -1)));
+  const title = str(at.find((a) => a.phaseIndex === phase)?.phaseTitle) || str(phases.find((p) => p.index === phase)?.title);
+  const of = phases.length > 1 && phase >= 0 ? ` (${phase + 1} of ${phases.length})` : "";
+  const counts = [live.length ? `${live.length} working` : "", done ? `${done} done` : "", failed ? `${failed} failed` : ""].filter(Boolean).join(", ");
+  return `${title ? `${firstLine(title).slice(0, 40)}${of} · ` : ""}${counts || "Starting its agents"}`;
+}
+
+/** A background subagent's step from its last tool's name alone (task_progress `last_tool_name`, no arguments): "Running a command". */
+export function lastToolDoing(name: string): string {
+  if (!name) return "";
+  if (/^(bash|powershell)$/i.test(name)) return "Running a command";
+  if (/^(read|notebookread)$/i.test(name)) return "Reading files";
+  if (/^(edit|multiedit|write|notebookedit)$/i.test(name)) return "Editing files";
+  if (/^(grep|glob|ls)$/i.test(name)) return "Searching the code";
+  if (/^(webfetch|websearch)$/i.test(name)) return "Searching the web";
+  if (/^(task|agent)$/i.test(name)) return "Sending off a subagent";
+  if (/^todowrite$/i.test(name)) return "Planning its steps";
+  if (name.startsWith("mcp__")) return `Using ${name.split("__")[1] ?? "a connection"}`;
+  return `Using ${name}`;
+}
+
+/** What a turn held open for its background work is waiting on, in words, for its working line. */
+export function heldWords(tasks: { description: string; workflow: boolean }[]): string {
+  if (tasks.length > 1) return `Waiting on ${tasks.length} background tasks`;
+  const t = tasks[0];
+  if (!t) return "Waiting on background work";
+  const what = t.description.length > 48 ? `${t.description.slice(0, 47)}…` : t.description;
+  return t.workflow ? `Waiting on its workflow${what ? `: ${what}` : ""}` : `Waiting on a background task${what ? `: ${what}` : ""}`;
+}
+
 // ── Claude Code ──────────────────────────────────────────────────────
 
 /** Claude Code's command-running tools. */
@@ -656,6 +702,16 @@ export const claude: Adapter = {
     const unmatched: string[] = [];
     /** What each command was, so a test that failed inside a chain is reported as failing. */
     const commands = new Map<string, string>();
+    /** Whether this turn has said or done anything yet: a word, its thinking, a step. */
+    let spoke = false;
+    /** The tasks this turn started, and whether it was told of one it didn't (a background task an earlier session left). */
+    const startedHere = new Set<string>();
+    let olderNotice = false;
+    /** When each background task's progress was last said, and what it said (task_progress). */
+    const progress = new Map<string, { at: number; doing: string }>();
+    /** The steps of the message under way that it is still writing out, by block, and how many subagents it has briefed in it. */
+    const drafts = new Map<number, { tool: string; json: string; said: string; n: number }>();
+    let briefed = 0;
     return (line) => {
       const m = json(line);
       if (!m) return [];
@@ -663,15 +719,33 @@ export const claude: Adapter = {
         case "system":
           noteBackground(running, m);
           // Its subagents and background commands, for the Tasks panel.
+          // A background subagent's or a workflow's progress (task_progress): its step now and how many it has taken, said on its
+          // task at most every few seconds. Without it a workflow's card said "Starting…" until it was over.
+          if (m.task_id && m.subtype === "task_progress") {
+            const id = str(m.task_id);
+            const was = progress.get(id) ?? { at: 0, doing: "" };
+            const flow = workflowDoing(m.workflow_progress);
+            const flowSteps = Array.isArray(m.workflow_progress) ? m.workflow_progress.reduce((n: number, x: any) => n + (x?.type === "workflow_agent" ? count(x.toolCalls) : 0), 0) : 0;
+            const waiting = m.usage_limit_wait ? "Waiting for its usage to come back" : "";
+            const doing = waiting || flow || firstLine(str(m.summary)).slice(0, 90) || lastToolDoing(str(m.last_tool_name));
+            const steps = count(m.usage?.tool_uses) || flowSteps;
+            const now = Date.now();
+            if (!doing || (doing === was.doing && now - was.at < 15_000) || now - was.at < 3000) return [];
+            progress.set(id, { at: now, doing });
+            return [{ kind: "task", id, status: "running", doing, ...(steps ? { steps } : {}) }];
+          }
           if (m.task_id && (m.subtype === "task_started" || m.subtype === "task_updated" || m.subtype === "task_notification")) {
             const id = str(m.task_id);
+            if (m.subtype === "task_started") startedHere.add(id);
+            else if (m.subtype === "task_notification" && !startedHere.has(id)) olderNotice = true;
+            if (m.subtype === "task_started" && m.task_type !== "local_bash") names.set(`task:${id}`, `${m.task_type === "local_workflow" ? "W" : "A"}${str(m.description) || firstLine(str(m.prompt))}`);
             if (m.subtype === "task_started") {
               const named = str(m.tool_use_id);
               const at = named ? unmatched.indexOf(named) : -1;
               if (at >= 0) unmatched.splice(at, 1);
               const callId = named || (m.task_type !== "local_bash" && !m.is_backgrounded ? (unmatched.shift() ?? "") : "");
               if (callId && m.task_type !== "local_bash") subs.set(callId, { id, steps: 0, at: 0 });
-              const agentType = str(m.subagent_type) || (m.task_type === "local_bash" ? "command" : "");
+              const agentType = str(m.subagent_type) || (m.task_type === "local_bash" ? "command" : m.task_type === "local_workflow" ? "workflow" : "");
               return task({ kind: "task", id, status: "running", description: str(m.description) || firstLine(str(m.prompt)), ...(agentType ? { agentType } : {}), background: !!m.is_backgrounded });
             }
             const status = TASK_STATUS[str(m.patch?.status ?? m.status)];
@@ -689,9 +763,35 @@ export const claude: Adapter = {
         case "stream_event": {
           const e = m.event;
           // Subagent internals stream too; the room sees the subagent's result instead.
-          if (m.parent_tool_use_id || e?.type !== "content_block_delta") return [];
+          if (m.parent_tool_use_id) return [];
+          // A step it is still writing out (step-words.ts draftingWords): said as that, where nothing reached the log for the
+          // minutes a long one takes and the line said "Thinking about what to do next" (Arun, 2026-11-29).
+          if (e?.type === "message_start") {
+            drafts.clear();
+            briefed = 0;
+            return [];
+          }
+          if (e?.type === "content_block_start" && e.content_block?.type === "tool_use") {
+            const tool = str(e.content_block.name);
+            if (/^(task|agent)$/i.test(tool)) briefed++;
+            const d = { tool, json: "", said: draftingWords(tool, "", briefed), n: briefed };
+            drafts.set(Number(e.index), d);
+            return d.said ? [{ kind: "delta", channel: "tool", text: d.said }] : [];
+          }
+          if (e?.type !== "content_block_delta") return [];
+          if (e.delta?.type === "text_delta" || e.delta?.type === "thinking_delta" || e.delta?.type === "input_json_delta") spoke = true;
           if (e.delta?.type === "text_delta") return [{ kind: "delta", text: str(e.delta.text), channel: "text" }];
           if (e.delta?.type === "thinking_delta") return [{ kind: "delta", text: str(e.delta.thinking), channel: "reasoning" }];
+          if (e.delta?.type === "input_json_delta") {
+            const d = drafts.get(Number(e.index));
+            // Only until its target is known (the path or what the subagent is for comes first): the rest is the body.
+            if (!d || d.json.length > 4000) return [];
+            d.json += str(e.delta.partial_json);
+            const said = draftingWords(d.tool, d.json, d.n);
+            if (!said || said === d.said) return [];
+            d.said = said;
+            return [{ kind: "delta", channel: "tool", text: said }];
+          }
           return [];
         }
         case "assistant": {
@@ -714,6 +814,7 @@ export const claude: Adapter = {
             if (held > 0) context = held;
           }
           const blocks: any[] = Array.isArray(m.message?.content) ? m.message.content : [];
+          if (blocks.some((b) => (b?.type === "text" && str(b.text).trim()) || b?.type === "tool_use" || b?.type === "thinking")) spoke = true;
           const text = blocks.filter((b) => b?.type === "text").map((b) => str(b.text)).join("");
           const reasoning = blocks.filter((b) => b?.type === "thinking").map((b) => str(b.thinking)).join("");
           const toolCalls = blocks
@@ -770,9 +871,22 @@ export const claude: Adapter = {
           const models: [string, any][] = Object.entries(m.modelUsage && typeof m.modelUsage === "object" ? m.modelUsage : {});
           const [mainId, main] = models.sort(([, a], [, b]) => count(b?.inputTokens) + count(b?.cacheReadInputTokens) - count(a?.inputTokens) - count(a?.cacheReadInputTokens))[0] ?? ["", undefined];
           out.push(...usage(count(u.input_tokens) + count(u.cache_creation_input_tokens), count(u.cache_read_input_tokens), count(u.output_tokens), { context, window: count(main?.contextWindow) }, { cacheWrite: count(u.cache_creation_input_tokens), ...(mainId ? { model: mainId } : {}) }));
-          // Said while its background tasks still run: it carries on by itself when they finish (see noteBackground).
-          const held = running.size > 0 && !m.is_error;
-          if (held) out.push({ kind: "delta", channel: "reasoning", text: `\nWaiting for ${running.size === 1 ? "a background task" : `${running.size} background tasks`} to finish…\n` });
+          // Said while its background tasks still run: it carries on by itself when they finish (see noteBackground). And a turn
+          // closed without a word, a thought or a step after word of a task an earlier session left (a background workflow that
+          // "didn't finish before the previous session ended"): Claude Code answering that notice, the person's message still to
+          // come in the same process. Ended there, that answer was dropped as coming after the turn, and the message was marked picked
+          // up and never answered (Arun, 2026-11-29, "Gemma 3 12B", twice in one session). Held, so the answer is heard.
+          const notice = olderNotice && !spoke && !m.is_error;
+          olderNotice = false;
+          const held = (running.size > 0 || notice) && !m.is_error;
+          if (held && notice && !running.size) {
+            // Nothing to say on the line: its answer is on the way.
+          } else if (held) {
+            out.push({ kind: "delta", channel: "reasoning", text: `\nWaiting for ${running.size === 1 ? "a background task" : `${running.size} background tasks`} to finish…\n` });
+            // Said on its line too, where it read "Writing its answer" for as long as its workflow ran (Arun, 2026-11-29).
+            const what = [...running].map((id) => names.get(`task:${id}`) ?? "A");
+            out.push({ kind: "delta", channel: "tool", text: heldWords(what.map((w) => ({ workflow: w.startsWith("W"), description: w.slice(1) }))) });
+          }
           out.push({ kind: "done", ...(m.is_error ? { error: resultError(m) } : {}), ...(held ? { held: true } : {}) });
           return out;
         }
@@ -1129,6 +1243,8 @@ export const codex: Adapter = {
     let thought = "";
     const agents = collabAgents();
     /** Calls whose card is in the feed, and each card's name, for its result. */
+    /** What it was last said to be writing, by item: a patch or a plan it is still writing out. */
+    const drafted = new Map<string, string>();
     const drawn = new Set<string>();
     /** Approvals not yet answered, by their JSON-RPC id. */
     const open = new Map<string | number, (allow: boolean | null) => void>();
@@ -1351,6 +1467,22 @@ export const codex: Adapter = {
           if (!s) return [];
           thought += s;
           return [{ kind: "delta", text: s, channel: "reasoning" }];
+        }
+        // A patch or a plan it is still writing (step-words.ts): said as that, until the step itself is drawn (Arun, 2026-11-29:
+        // "we need better working states instead of just thinking about what to do next", "do it for codex and the other tools too").
+        case "item/fileChange/patchUpdated": {
+          const id = str(p?.itemId);
+          if (!id || drawn.has(id)) return [];
+          const said = draftingFiles((Array.isArray(p?.changes) ? p.changes : []).map((c: any) => str(c?.path)));
+          if (drafted.get(id) === said) return [];
+          drafted.set(id, said);
+          return [{ kind: "delta", channel: "tool", text: said }];
+        }
+        case "item/plan/delta": {
+          const id = str(p?.itemId);
+          if (!id || drafted.has(id)) return [];
+          drafted.set(id, "plan");
+          return [{ kind: "delta", channel: "tool", text: "Writing its plan" }];
         }
         case "item/started": {
           const it = legacyItem(p?.item ?? {});
@@ -1693,6 +1825,19 @@ let acpIds = 1;
 /** One of Friday's own MCP tools, however a tool over ACP names it ("friday_message_agent", "mcp__friday__…", "friday.ask_agent"). */
 const FRIDAY_TOOL = /^(?:mcp__)?friday(?:__|[_.:/])/i;
 
+/**
+ * A call an ACP tool announced before its input, as the step it is being written as (step-words.ts draftingWords): a change to its
+ * files, a command, a subagent's instructions. "" for the rest, which are written in a moment and then drawn as themselves.
+ */
+export function acpDrafting(tc: { kind?: string | null; title?: string | null; name?: string | null; locations?: unknown }): string {
+  const kind = str(tc.kind);
+  const named = `${str(tc.name)} ${str(tc.title)}`;
+  if (/\b(task|subagent|agent)\b/i.test(named) && kind !== "read" && kind !== "search") return draftingWords("Agent", "");
+  if (kind === "edit") return draftingFiles((Array.isArray(tc.locations) ? tc.locations : []).map((l: any) => str(l?.path)));
+  if (kind === "execute") return draftingWords("Bash", "");
+  return "";
+}
+
 function acpCard(tc: AcpCall): { name: string; args: Record<string, unknown> } {
   const raw: Record<string, unknown> = tc.rawInput && typeof tc.rawInput === "object" ? (tc.rawInput as Record<string, unknown>) : {};
   const title = str(tc.title);
@@ -1832,6 +1977,8 @@ function acp(p: AcpProfile): Adapter {
       const calls = new Map<string, AcpCall>();
       /** Calls whose card is in the feed. One is drawn once it says what it is doing: OpenCode announces a call before its input. */
       const drawn = new Set<string>();
+      /** What a call announced before its input was last said to be (acpDrafting), by its id. */
+      const drafted = new Map<string, string>();
       const reported = new Set<string>();
       const said = (tc: AcpCall) =>
         tc.status !== "pending" ||
@@ -2111,6 +2258,15 @@ function acp(p: AcpProfile): Adapter {
             const card = acpCard(tc);
             const over = tc.status === "completed" || tc.status === "failed";
             const out = draw(tc, over);
+            // Announced while its input is still being written (OpenCode, Claude's agent, others): said as the step it will be,
+            // where the line said "Thinking about what to do next" until it was (step-words.ts; Arun, 2026-11-29).
+            if (!out.length && !over && !drawn.has(id)) {
+              const what = acpDrafting(tc);
+              if (what && drafted.get(id) !== what) {
+                drafted.set(id, what);
+                out.push({ kind: "delta", channel: "tool", text: what });
+              }
+            }
             if (over && !reported.has(id)) {
               reported.add(id);
               const said = acpOutput(tc);
@@ -3110,6 +3266,8 @@ export const pi: Adapter = {
     const wire = io;
     const send = (m: Record<string, unknown>) => wire.write(`${JSON.stringify(m)}\n`);
     let over = false;
+    /** The tool call it was last said to be writing (message_update toolcall_*), until its message ends. */
+    let drafting = "";
     let started = false;
     let window = 0;
     let model = "";
@@ -3278,9 +3436,18 @@ export const pi: Adapter = {
           const e = m.assistantMessageEvent ?? {};
           if (e.type === "text_delta" && str(e.delta)) return [{ kind: "delta", text: str(e.delta), channel: "text" }];
           if (e.type === "thinking_delta" && str(e.delta)) return [{ kind: "delta", text: str(e.delta), channel: "reasoning" }];
+          // A tool call it is still writing (pi-ai's toolcall_start and toolcall_delta): said as the step it will be (step-words.ts).
+          if (e.type === "toolcall_start" || e.type === "toolcall_delta") {
+            const block = e.partial?.content?.[Number(e.contentIndex)] ?? e.toolCall ?? {};
+            const said = draftingWords(str(block.name), block.arguments && typeof block.arguments === "object" ? JSON.stringify(block.arguments) : str(block.arguments));
+            if (!said || said === drafting) return [];
+            drafting = said;
+            return [{ kind: "delta", channel: "tool", text: said }];
+          }
           return [];
         }
         case "message_end":
+          drafting = "";
           return m.message?.role === "assistant" ? assistant(m.message) : [];
         case "tool_execution_end": {
           const id = str(m.toolCallId);

@@ -115,7 +115,7 @@ export function Clock({ since }: { since: number }) {
   return <span className="rl-clock">{now - since >= 1000 ? tookFor(now - since) : ""}</span>;
 }
 
-export function RunLine({ blocks, live, since, took, waiting = false, writing = false, forecast, notes, plain = false, startOpen = false, bare = false }: { blocks: readonly Block[]; live: boolean; since?: number; took: number; waiting?: boolean; writing?: boolean; forecast?: string; /** What it said along the way, shown when the line is opened. */ notes?: ReactNode; /** A crew mate's: the step under way and the clock, without a tick per step. */ plain?: boolean; /** Shown opened (a crew mate's work, asked for from its message). */ startOpen?: boolean; /** Its steps alone, under a line that already says the one under way (work-line.tsx WorkLine): no head, each kind closed until pressed. */ bare?: boolean }) {
+export function RunLine({ blocks, live, since, took, waiting = false, writing = false, drafting = "", forecast, notes, plain = false, startOpen = false, bare = false }: { blocks: readonly Block[]; live: boolean; since?: number; took: number; waiting?: boolean; writing?: boolean; /** The step it is writing out now, in words ("Writing instructions for 9 subagents"). */ drafting?: string; forecast?: string; /** What it said along the way, shown when the line is opened. */ notes?: ReactNode; /** A crew mate's: the step under way and the clock, without a tick per step. */ plain?: boolean; /** Shown opened (a crew mate's work, asked for from its message). */ startOpen?: boolean; /** Its steps alone, under a line that already says the one under way (work-line.tsx WorkLine): no head, each kind closed until pressed. */ bare?: boolean }) {
   const inColumn = useContext(IdeChatContext) !== null;
   const [open, setOpen] = useState(startOpen || bare);
   // The group opened: undefined follows the step under way while it works (its group opens as the line does), null is none.
@@ -139,10 +139,16 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
   // answer, thinking (aloud, or its last step back), or not heard from yet.
   // Its words streaming beat a step that still looks under way: a model writing has had its steps back, and a step whose result is
   // never logged (a plan) read "Planning" over its streaming answer until a reload, then "Writing its answer" (2026-11-24 walk).
-  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : running ? plainNow.words : blocks.at(-1)?.kind === "think" || steps.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting;
+  // A step it is still writing out says what it is (Arun, 2026-11-29: "we need better working states instead of just thinking about
+  // what to do next"): nine subagents' instructions took minutes to write and the line said "Thinking about what to do next" all along.
+  // Like its words, it beats a step that still looks under way: a model writing has had its steps back.
+  // Its subagents out: said as that, where the line said "Getting started" for as long as they worked (subagents aren't steps, so a
+  // reply with only them had none; Arun's own Friday, 2026-11-30, two subagents). Anything in the reply at all is past starting.
+  const subsOut = blocks.reduce((n, b) => n + (b.kind === "subs" && "rows" in b ? (b.rows as { state: string }[]).filter((r) => r.state === "working").length : 0), 0);
+  const word = waiting ? "Waiting for an answer" : writing ? LIVE_WORDS.writing : drafting ? drafting : running ? plainNow.words : subsOut ? `Waiting on ${subsOut === 1 ? "a subagent" : `${subsOut} subagents`}` : blocks.length || steps.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting;
   // Nothing to open yet (a reply only writing): the line is its words and clock alone.
   const empty = !steps.length && !thinks.length;
-  const full = running ? doingOf(running) : word;
+  const full = running && !drafting ? doingOf(running) : word;
   const words = useHeldWords(word, live);
   // A failed step is the one worth reading: done, its kind opens first and the step shows what it printed (its error), where a
   // working run opens on the step under way.

@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>La alternativa de código abierto a Devin.</strong><br/>
-  Friday es tu ingeniero de IA personal. Dale una tarea. Planifica el trabajo, lo reparte entre Claude Code, Codex y otros 20 agentes de programación, revisa el resultado y sigue hasta terminar. Gratis, en tu propia computadora, con las suscripciones que ya pagas.
+  <strong>Una sola app para todos tus agentes de programación.</strong><br/>
+  Claude Code, Codex, Cursor y 19 más, con las suscripciones que ya pagas. Ejecútalos lado a lado o dales un trabajo: lo reparten, revisan el trabajo de los demás y uno continúa cuando otro se queda sin uso. Gratis y de código abierto, en tu propia computadora.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.vi.md">Tiếng Việt</a> · <b>Español</b> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

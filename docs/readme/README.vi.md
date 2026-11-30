@@ -5,8 +5,8 @@
 <h1 align="center">Friday</h1>
 
 <p align="center">
-  <strong>Lựa chọn mã nguồn mở thay cho Devin.</strong><br/>
-  Friday là kỹ sư AI riêng của bạn. Chỉ cần giao một việc. Nó lên kế hoạch, chia việc cho Claude Code, Codex và 20 agent lập trình khác, kiểm tra kết quả, và làm tiếp cho đến khi xong. Miễn phí, chạy trên máy tính của bạn, với các gói đăng ký bạn đang trả tiền.
+  <strong>Một ứng dụng cho mọi agent lập trình của bạn.</strong><br/>
+  Claude Code, Codex, Cursor và 19 công cụ khác, chạy trên các gói đăng ký bạn đang trả tiền. Chạy chúng song song, hoặc giao cho chúng một việc: chúng tự chia việc, review công việc của nhau, và tiếp quản khi một agent hết lượt dùng. Miễn phí, mã nguồn mở, chạy trên máy tính của bạn.
 </p>
 
 <p align="center"><sub><a href="../../README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Tiếng Việt</b> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a> · <a href="README.ru.md">Русский</a></sub></p>

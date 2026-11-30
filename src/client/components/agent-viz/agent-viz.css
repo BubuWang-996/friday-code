@@ -163,6 +163,16 @@ html.glass .viz { --viz-card: var(--float-solid, var(--glass-float, var(--card))
 .viz-crew-row { display: flex; gap: 8px; justify-content: center; align-items: flex-start; }
 .viz-crew-item.col { width: 236px; flex: none; }
 .viz-crew-sub { display: flex; flex-direction: column; gap: 10px; padding-left: 28px; }
+/* The grid (AgentCrew wrap): the lead centred over its agents, two across; the first row hung from the lead's foot, a
+   later one from a trunk in the left margin, by the gap above it. */
+.viz-crew-tree[data-grid] .viz-crew-item.lead { align-items: stretch; gap: 18px; }
+.viz-crew-tree[data-grid] .viz-crew-item.lead > .viz-crew-card { width: 280px; max-width: 100%; align-self: center; }
+/* Two per row, whatever the width (Arun, 2026-11-30: "maybe two per row or something"): each card the width for its name and step. */
+.viz-crew-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 10px; padding-left: 28px; }
+.viz-crew-grid > .viz-crew-item > .viz-crew-card { width: auto; }
+/* A long name gets two lines rather than "Map t…", and its state is its mark alone (CrewCard tight). */
+.viz-crew-grid .viz-crew-r1 { height: auto; min-height: 30px; align-items: flex-start; }
+.viz-crew-grid .viz-crew-r1 .viz-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 .viz-crew-card { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 6px; width: 208px; box-sizing: border-box; padding: 10px 10px 9px; border: 0; border-radius: 8px; background: var(--viz-card); box-shadow: var(--viz-sh); text-align: left; cursor: pointer; overflow: hidden; transition: box-shadow .2s ease; animation: viz-in .38s var(--viz-sheet) both; }
 .viz-crew-tree[data-narrow] .viz-crew-card { width: auto; max-width: 320px; }

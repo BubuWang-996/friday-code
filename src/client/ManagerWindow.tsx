@@ -1622,7 +1622,7 @@ export function ManagerSetup({ api: a, projects, initial, open, onClose }: { api
                 <b>On its own</b>
                 <span>{AUTONOMY_PICK.find((x) => x.value === autonomy)?.hint}</span>
               </span>
-              <Picker label="On its own" value={autonomy} options={AUTONOMY_PICK} onChange={setAutonomy} />
+              <Picker stack label="On its own" value={autonomy} options={AUTONOMY_PICK} onChange={setAutonomy} />
             </div>
             <div className="mgr-s-row" aria-label="Runs on" role="group">
               <span className="mgr-s-kk">

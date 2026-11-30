@@ -286,7 +286,7 @@ import { forkSession } from "./github-menu.js";
 import { untilOf } from "./team-api.js";
 import { finishingOrder, heldOrder, roomOrder, type OrderInfo } from "./agent-order.js";
 import { initials, tabOwner, tabRing, tabState, tabsThatFit, tabWords } from "./agent-tab.js";
-import { SUBAGENT_CALL, Subagents, subagentRowOf, subagentState, type SubagentRow } from "./Subagents.js";
+import { SUBAGENT_CALL, Subagents, SubagentsDock, subagentRowOf, subagentState, type SubagentRow } from "./Subagents.js";
 import { subTasksIn } from "./Tasks.js";
 import type { Plan } from "../plan-types.js";
 import type { McpPublic } from "../mcp-types.js";
@@ -304,7 +304,7 @@ const FOLDER_PICK = { webkitdirectory: "", directory: "" } as Record<string, str
 
 export type FeedFilter = "all" | "team" | "agent";
 type Ev<T extends EventType> = SessionEvent & { body: Extract<EventBody, { type: T }> };
-type Stream = { text: string; reasoning: string };
+type Stream = { text: string; reasoning: string; tool?: string };
 /** How far a working run's agent has got with its words: nothing yet, thinking aloud, or writing the answer. */
 type Typing = "waiting" | "thinking" | "answering";
 /**
@@ -2544,7 +2544,7 @@ export function Activity({
                   <Guard where="feed row" reset={rowStamp(it)}>
                   {it.kind === "run" ? (
                     <>
-                      {teamGroup?.(it) ?? teamRun?.(it) ?? <RunBlock item={it} ctx={ctx} folded={!!it.ended && !(recentRunKeys.get(it.lane) ?? []).includes(it.key)} latest={it.key === lastRunKeys.get(it.lane)} handed={it.key === lastRunKeys.get(it.lane) && !!handedLane(state, it.lane)} active={!it.ended && it.key === lastRunKeys.get(it.lane) && it.closedBy !== "run.pause" && it.closedBy !== "run.cancel" && runOf(state, it.lane).status !== "idle" && runOf(state, it.lane).status !== "error"} typing={it.streaming ? typingOf(streams[it.lane]) : null} />}
+                      {teamGroup?.(it) ?? teamRun?.(it) ?? <RunBlock item={it} ctx={ctx} folded={!!it.ended && !(recentRunKeys.get(it.lane) ?? []).includes(it.key)} latest={it.key === lastRunKeys.get(it.lane)} handed={it.key === lastRunKeys.get(it.lane) && !!handedLane(state, it.lane)} active={!it.ended && it.key === lastRunKeys.get(it.lane) && it.closedBy !== "run.pause" && it.closedBy !== "run.cancel" && runOf(state, it.lane).status !== "idle" && runOf(state, it.lane).status !== "error"} typing={it.streaming ? typingOf(streams[it.lane]) : null} {...(streams[it.lane]?.tool ? { drafting: streams[it.lane]!.tool } : {})} />}
                       {state.options.team && it.key === lastShownRun.get(it.lane) && ((at) => at && <PlanStopped ctx={ctx} lane={it.lane} at={at} />)(it.ended ?? it.messages.at(-1))}
                     </>
                   ) : it.kind === "notes" ? (
@@ -2577,6 +2577,10 @@ export function Activity({
             .map((e) => (
               <PendingRun key={e.id} ctx={ctx} lane={e.lane} since={e.at} />
             ))}
+          {/* The subagents at work now, the chat's last thing under every reply while they run, new replies coming in above it (Arun,
+              2026-11-29: "pinned at the bottom of the chat like it is there even work is being done above it like the responses"). Their
+              reply's own card keeps the record once they are back (SubagentsDock). */}
+          {!state.options.team && filter !== "team" && <SubagentsDock tasks={subTasksIn(events)} lane={pin ?? (laneFilter !== ALL ? laneFilter : null)} agentOf={(l) => ({ name: agentNameFor(state, l), ...(state.engines[l]?.tool ? { tool: state.engines[l]!.tool! } : {}) })} />}
           {/* Crew mates at work with no live reply here yet: typing, under the last message (open-source edition). */}
           {isLocal() && ctx.state.options.team && filter !== "team" && <CrewTyping sid={ctx.sid} {...(laneFilter !== ALL ? { only: laneFilter } : {})} />}
           {/* An agent's question to you, in the chat, never floating over it (Arun, 2026-11-17: "make sure like the decisions card thing
@@ -4255,7 +4259,7 @@ function LiveAnswer({ text }: { text: string }) {
   );
 }
 
-const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, folded = false, handed = false }: { item: RunItem; ctx: Ctx; active: boolean; latest: boolean; /** A crew mate has this lane's work now (handedOn): given, so the run's row redraws the moment it is handed or taken back. */ handed?: boolean; /** Null when the run isn't streaming. The words themselves are drawn by LiveStream, so this block doesn't redraw for each one. */ typing: Typing | null; /** An older finished run: one line until it is opened. */ folded?: boolean }) {
+const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, drafting, folded = false, handed = false }: { item: RunItem; ctx: Ctx; active: boolean; latest: boolean; /** The step its agent is writing out now, in words (step-words.ts draftingWords): said in place of "Thinking about what to do next". */ drafting?: string; /** A crew mate has this lane's work now (handedOn): given, so the run's row redraws the moment it is handed or taken back. */ handed?: boolean; /** Null when the run isn't streaming. The words themselves are drawn by LiveStream, so this block doesn't redraw for each one. */ typing: Typing | null; /** An older finished run: one line until it is opened. */ folded?: boolean }) {
   const [unfolded, setUnfolded] = useState(false);
   /** The reason box under the answer, open after a thumb down. */
   /** Who this run's work is being handed to, once one of the agents in the bar is picked. */
@@ -5043,7 +5047,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, fol
             under the reply says what it is doing and keeps the clock. */}
         {/* Asking before a command, "Waiting on you" in the head as a chip, and the card under it asks (it used to be nothing here
             and an amber box over the steps). */}
-        {active && (!typing || typing === "waiting") && (waitsOnPerson(ctx.state, lane) ? ((n) => <span className={cn("rsp-needs", !n.needsYou && "is-theirs")} role="status">{approving ? (n.needsYou ? "Waiting on you" : "Waiting on a person") : n.held ? n.word : "Waiting on a person"}</span>)(agentState(ctx.state, lane, ctx.me.id)) : chatty ? <WorkLine {...((p) => ({ step: p.words, title: p.full }))(plainStep(blocks))} {...(metaStart !== undefined ? { since: metaStart } : {})} {...(hasWork ? { open: stepsOpen, onOpen: () => setStepsOpen((o) => !o) } : {})} /> : mate && !hasWork ? <Working label="Thinking" /> : null)}
+        {active && (!typing || typing === "waiting") && (waitsOnPerson(ctx.state, lane) ? ((n) => <span className={cn("rsp-needs", !n.needsYou && "is-theirs")} role="status">{approving ? (n.needsYou ? "Waiting on you" : "Waiting on a person") : n.held ? n.word : "Waiting on a person"}</span>)(agentState(ctx.state, lane, ctx.me.id)) : chatty ? <WorkLine {...((p) => ({ step: drafting || p.words, title: drafting || p.full }))(plainStep(blocks))} {...(metaStart !== undefined ? { since: metaStart } : {})} {...(hasWork ? { open: stepsOpen, onOpen: () => setStepsOpen((o) => !o) } : {})} /> : mate && !hasWork ? <Working label="Thinking" /> : null)}
         {status && <span className={cn("rsp-status", ended?.outcome === "error" && (limitHit(ended.error) || signedOut(ended.error) ? "limit" : "err"))}>{status}</span>}
         {msgs[0] && (
           <span className="rsp-time">
@@ -5076,10 +5080,12 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, fol
           took={took}
           waiting={waitsOnPerson(ctx.state, lane)}
           writing={typing === "answering"}
+          {...(active && drafting ? { drafting } : {})}
           {...(forecast ? { forecast } : {})}
         />
       )}
-      {blocks.map((x) => (x.kind === "subs" ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool }} /> : null))}
+      {/* While any of them works they are pinned at the chat's foot (SubagentsDock); here once they are back, as the record. */}
+      {blocks.map((x) => (x.kind === "subs" && !x.rows.some((r) => r.state === "working") ? <Subagents key={x.key} rows={x.rows} lead={{ name: agentNameFor(ctx.state, lane), tool: ctx.state.engines[lane]?.tool }} /> : null))}
 
       {/* While it works with no step yet to show (thinking), one live line under the reply says so: with no ring on its mark, the
           reply was its name over nothing until its first step (Arun, 2026-10-30: "there needs to be a visual thing in the chat to
@@ -5089,7 +5095,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, fol
           should be something there instantly from the coding agent"). Its thinking, as it streams, takes this line's place. */}
       {active && !mate && !runLog && typing !== "answering" && !waitsOnPerson(ctx.state, lane) && (
         <div className="rsp-live">
-          <Working label={item.carryOn ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : blocks.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting} {...(since !== undefined ? { since } : {})} />
+          <Working label={drafting || (item.carryOn ? (doingNow(ctx.events, lane)?.text ?? LIVE_WORDS.thinking) : blocks.length ? LIVE_WORDS.thinking : LIVE_WORDS.starting)} {...(since !== undefined ? { since } : {})} />
           {forecast && !item.carryOn && <span className="rsp-live-fc">{forecast}</span>}
         </div>
       )}

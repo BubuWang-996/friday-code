@@ -100,7 +100,7 @@ const doneWord = (said: { text: string; tone?: "bad" | "warn" | "wait"; checked?
   return { text: said?.tone === "bad" ? "Failing" : said?.tone === "warn" ? "Unverified" : "Done", tone };
 };
 /** A subagent's line: its kind when the tool names one, and what it is doing, else what it was sent to do. */
-const subWords = (t: SubTask) => `${t.agentType && t.agentType !== "general-purpose" ? t.agentType : "Subagent"} · ${t.doing ?? t.description}`;
+const subWords = (t: SubTask) => `${t.agentType === "workflow" ? "Workflow" : t.agentType && t.agentType !== "general-purpose" ? t.agentType : "Subagent"} · ${t.doing ?? t.description}`;
 const SUBS_SHOWN = 3;
 
 /** The menu of an agent (Rename, Make it lead, Side by side, Remove, what the chat shows), the chat's own (Activity.tsx kindMenu). */
