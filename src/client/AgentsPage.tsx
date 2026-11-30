@@ -8,7 +8,7 @@ import { Icon } from "./icons.js";
 import type { Identity, RecentSession } from "./storage.js";
 import { readSince } from "./team-api.js";
 import type { TeammateView } from "../teammates.js";
-import { Face, MateRing, mateStatus, modelLabel, newTeammate, openRoom, openTeammate, ownOf, RoomDialog, roomNow, roomsOf, RoomFaces, useTeam, type RoomView } from "./Teammates.js";
+import { Face, mateStatus, modelLabel, newTeammate, openRoom, openTeammate, ownOf, RoomDialog, roomNow, roomsOf, RoomFaces, useTeam, type RoomView } from "./Teammates.js";
 import { CLASS_LABEL, headlineClass } from "../command-class.js";
 import { Shine } from "./shine.js";
 import { Badge, Button, Checkbox } from "@/components/affect";
@@ -205,9 +205,10 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
                   <button type="button" className="ap-row-main" onClick={() => openTeammate(t, m.lane, onOpen)}>
                     <Face seed={m.look ?? m.name} size={28} status={m.status} lead={t.lead === m.lane} />
                     <span className="ap-row-text">
+                      {/* No ring beside the name (Arun, 2026-11-29: "get rid of that ring circle thing next to the agent mascot"): the
+                          Working chip and the shining line already say it is at work. */}
                       <span className="ap-row-name">
                         <b>{m.name}</b>
-                        <MateRing status={m.status} />
                       </span>
                       <span className="ap-row-sub">{[chip, runs].filter(Boolean).join(" · ")}</span>
                     </span>
@@ -245,10 +246,7 @@ export default function AgentsPage({ identity, onOpen, needs = [] }: { identity:
                 <button key={r.id} type="button" className="ap-room" data-tone={now.state?.tone} onClick={() => openRoom(r, onOpen)}>
                   <RoomFaces seeds={now.seeds.slice(0, 3)} states={now.states.slice(0, 3)} size={22} />
                   <span className="ap-room-text">
-                    <b>
-                      {r.name}
-                      {now.ring && <MateRing status={now.ring} title={now.state?.word} />}
-                    </b>
+                    <b>{r.name}</b>
                     <span>{plainLine(now.line)}</span>
                   </span>
                 </button>

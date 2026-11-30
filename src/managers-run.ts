@@ -8,7 +8,7 @@ import { modelWords } from "./cost-fall.js";
 import { doingNow } from "./activity-line.js";
 import { callDoing, doingWords } from "./step-words.js";
 import { tokensTotal } from "./spend-price.js";
-import { ENGINE_MODEL_INFO, MAIN_LANE, type EngineTool, type SessionEvent } from "./types.js";
+import { ENGINE_MODEL_INFO, MAIN_LANE, SESSION_LANES, type EngineTool, type SessionEvent } from "./types.js";
 import { pendingFor, type SessionState } from "./session/projection.js";
 
 /** A lane's run, as projection.ts runOf reads it: the main lane's is the session's own run, the others' are in laneRuns. Reading
@@ -46,6 +46,8 @@ export interface Deps {
   /** About what a session's agents have spent, in dollars (spend.ts prices): a mission's budget is counted from its threads. */
   spent?: (sid: string) => Promise<number>;
   stop: (sid: string, me: Me, lane: string) => Promise<void>;
+  /** A lane taken out of the session for good (its asks settled, its turn cancelled, its tool stopped): a finished agent's slot freed. */
+  removeLane?: (sid: string, me: Me, lane: string, why: string) => Promise<void>;
   /** Answers a lane's go-ahead card as the person (the thread view's approval.answer). */
   answerApproval?: (sid: string, me: Me, lane: string, id: string, approve: boolean) => Promise<void>;
   me: () => Promise<Me>;
@@ -207,7 +209,9 @@ export function managersRun(d: Deps) {
     const r = await d.revive(sid, lane).catch((x: Error) => ({ ok: false as const, why: x.message }));
     if (r.ok) {
       reviveWhy.delete(id);
-      say(`[managers] started ${lane} in ${sid} again`);
+      // Routine (a lane brought back after a restart or an update), so an info line, not an error: the diagnostics log read as if the
+      // Captain were failing (2026-11-29).
+      (d.log ?? console.log)(`[managers] started ${lane} in ${sid} again`);
       return true;
     }
     reviveWhy.set(id, { why: r.why, at: now() });
@@ -1122,6 +1126,10 @@ export function managersRun(d: Deps) {
       const agent: CaptainAgent = { ...(saved && !taken ? saved : newAgent(fresh ?? cur, task.role, pick.tool, agentModel(pick.tool, pick.model, task.role), now())), ...(pick.why ? { why: pick.why } : {}) };
       // A saved agent's last lane, from its last task, has its tool stopped: it goes on in a new one (its work there is kept).
       if (agent.saved && agent.sid && agent.lane) await d.stop(agent.sid, me, agent.lane).catch(() => {});
+      // The session full (12 agents beside the Captain): the slot of an agent that finished longest ago is freed first. Finished agents
+      // kept their lanes, so a Captain that ran all night stopped starting anything ("A session runs up to 12 agents", 11 tries in
+      // 3 minutes, 2026-11-28 log). Never an agent at work, waiting on the person, or on a task still running.
+      await freeSlot(sid, fresh ?? cur, me);
       const { lane: got } = await d.startTool(sid, me, { tool: pick.tool, cwd: cur.project.folder, project: cur.project.name, newLane: agent.name.slice(0, 40), ...(o.copy ? { copy: true } : {}), ...(agent.model ? { model: agent.model } : {}) });
       const lane = got || MAIN_LANE;
       const took = await changeTask(id, pid, task.id, (c, p, t) => {
@@ -1151,6 +1159,19 @@ export function managersRun(d: Deps) {
       await settle(id, pid);
       return false;
     }
+  };
+
+  /** One finished agent's lane taken out of a full Captain session, so the next task has room (see startTask). */
+  const freeSlot = async (sid: string, cap: Manager, me: Me): Promise<void> => {
+    if (!d.removeLane) return;
+    const st = await d.state(sid).catch(() => null);
+    if (!st || st.lanes.length < SESSION_LANES) return;
+    const busy = new Set<string>();
+    for (const a of cap.agents ?? []) if (a.sid === sid && a.lane && (a.status === "working" || a.status === "needs")) busy.add(a.lane);
+    for (const p of cap.plans ?? []) for (const t of p.tasks) if (t.lane && (t.status === "running" || t.status === "checking")) busy.add(t.lane);
+    // Oldest first: the order the lanes were added in, a lane whose run is over and that no agent or task is on now.
+    const free = st.lanes.find((l) => l.id !== MAIN_LANE && !busy.has(l.id) && statusAt(st, l.id) !== "running" && !st.approvals[l.id] && !st.openQuestions[l.id]);
+    if (free) await d.removeLane(sid, me, free.id, "its task is done, and the Captain needed room for the next").catch((e: Error) => say(`[plans] couldn't free a lane: ${e.message}`));
   };
 
   /**

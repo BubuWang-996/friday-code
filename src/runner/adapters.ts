@@ -544,7 +544,9 @@ function blockText(content: unknown): string {
   return content.map((c) => (c && typeof c === "object" && c.type === "text" ? str(c.text) : "")).join("");
 }
 
-const withChrome = (t: TurnSpec) => (!!t.work || process.env.FRIDAY_MINE === "1") && offered(t, "--chrome");
+// Never for Friday's own small asks (lean: lessons, suggestions, plans), which use no tools at all: --chrome had each of them connect
+// to the Chrome extension as it started, a slower start for every background call beside the person's own turn (2026-11-29).
+const withChrome = (t: TurnSpec) => !t.lean && (!!t.work || process.env.FRIDAY_MINE === "1") && offered(t, "--chrome");
 
 /**
  * Claude Code's auto mode, as TurnSpec.skip names it once refused: a version from before it, or an account it isn't open to,

@@ -62,3 +62,25 @@ test("every coding tool is told the skills on this computer it doesn't load itse
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("another coding tool's own built-in skills are left out of the note, the person's own skills in any tool's folder kept", async () => {
+  // 2026-11-29: Cursor's, Codex's system skills, Antigravity's built-ins and VS Code's synced agent-host skills were 67 of the 69 in the
+  // note every turn carried, each for a feature only its own tool has ("You MUST use a canvas" told to Claude Code).
+  const home = await mkdtemp(path.join(tmpdir(), "friday-skills-home-"));
+  const cwd = await mkdtemp(path.join(tmpdir(), "friday-skills-repo-"));
+  try {
+    await skill(path.join(home, ".agents", "skills"), "mine", "name: mine\ndescription: The person's own.");
+    await skill(path.join(home, ".codex", "skills"), "installed", "name: installed\ndescription: Installed for Codex.");
+    await skill(path.join(home, ".cursor", "skills-cursor"), "canvas", "name: canvas\ndescription: You MUST use a canvas.");
+    await skill(path.join(home, ".codex", "skills", ".system"), "skill-installer", "name: skill-installer\ndescription: Codex's own installer.");
+    await skill(path.join(home, ".gemini", "antigravity-cli", "builtin", "skills"), "swarm", "name: swarm\ndescription: Antigravity's swarm.");
+    await skill(path.join(home, ".vscode", "agent-plugins", "host-copilotcli", "1", "skills"), "merge", "name: merge\ndescription: VS Code's session merge.");
+    const note = await skillsNote("claude", cwd, home);
+    assert.match(note, /- mine:/);
+    assert.match(note, /- installed:/);
+    for (const name of ["canvas", "skill-installer", "swarm", "merge"]) assert.doesNotMatch(note, new RegExp(`- ${name}\\b`), `${name} is another tool's built-in`);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

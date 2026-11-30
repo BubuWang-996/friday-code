@@ -4467,6 +4467,7 @@ export async function createApp(o: AppOptions) {
           if (sent.ok) void bus.wake(sid, lane);
           return sent.ok;
         },
+        removeLane: (sid, me, lane, why) => laneGoes(sid, { id: me.id, name: me.name }, lane, why),
         // `newLane`: a Captain's agent, a lane of its own named for it in the Captain's session (managers-run.ts startTask).
         startTool: (sid, me, p) => startTool(sid, me, { tool: p.tool, cwd: p.cwd, mode: "full", copy: !!p.copy, project: p.project, ...(p.model ? { model: p.model } : {}), ...(p.lane ? { lane: p.lane } : {}), ...(p.newLane ? { newLane: p.newLane } : {}) }),
         // A Captain's lane, or one of its agents', whose tool detached (a restart, an update): started again on it as the page's own

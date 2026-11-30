@@ -11,7 +11,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
 import { clock, closingSaid, keepAlive } from "../heartbeat.js";
-import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_NAMES, isEngineEffort, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
+import { UNGUARDED_IN_AUTO, TOOL_MODES, CLI_ID, ENGINE_MODELS, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, modeRefusal, type Attachment, type EngineMode, type EngineTool, type ToolCommand, type DiffFile } from "../types.js";
 import { ADAPTERS, DECIDE_YOURSELF, PLAN_REFUSES, askedItem, childEnv, claudeMcpServers, claudePictures, imageType, codexExec, findBin, launcher, loginStatusCached, loginStatusQuick, tooLongForArgv, withDirs, type Adapter, type AdapterOut, type Launch, type TurnSpec } from "./adapters.js";
 import { folderVars } from "./environment.js";
 import { applyCopy, baseAfterCommit, checkpoint, diffSince, diffTrees, dropShadow, reposInside, fetchBranch, repoInfo, sameTree, sessionBase, setSessionBase, shadowSnapshot, switchBranch, trackBranch, warmSnapshot, type RepoInfo, type Shadow } from "./git.js";
@@ -1307,7 +1307,14 @@ export class Runner {
    */
   private spec(prompt: string, system: string, mcp: string[], grant?: TurnSpec["grant"], model?: string, effort?: string): TurnSpec {
     const mode = this.mode;
-    const runs = model || (this.opts.model === "auto" ? "" : this.opts.model);
+    // A model that belongs to another coding tool is never passed on: a lane carried from Claude Code to Codex at a usage limit took
+    // "haiku" with it, and Codex refused the turn ("The 'haiku' model is not supported when using Codex", 2026-11-29 logs). The
+    // tool's own default runs instead. A model this tool doesn't list but no other tool does either (a custom id) still goes.
+    const tool = this.opts.tool;
+    const foreign = (m?: string) => !!m && !!tool && !ENGINE_MODELS[tool].includes(m) && ENGINE_TOOLS.some((t) => t !== tool && ENGINE_MODELS[t].includes(m));
+    const asked = model || (this.opts.model === "auto" ? "" : this.opts.model);
+    if (foreign(asked)) console.warn(`[runner] ${tool} was asked to run on ${asked}, another tool's model: running on its own default`);
+    const runs = foreign(asked) ? "" : asked;
     // A kept Claude Code, or a tool spoken to over ACP, can be answered mid-turn, so Manual asks then, not once the turn is over (see
     // TurnSpec.ask). An ACP tool asks in Plan too, about anything that isn't changing a file (see `acp`).
     const live = !!this.opts.tool && !!ADAPTERS[this.opts.tool].interactive;

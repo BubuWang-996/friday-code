@@ -42,12 +42,18 @@ export class Ops {
   constructor(private now: () => number = Date.now) {
     // How late a timer that should fire every half second actually is: the plainest sign a process is overloaded.
     let last = this.now();
+    // The same wait on the process's own clock: on macOS it doesn't run while the computer sleeps, so a sleep reads as a long wall-clock
+    // gap but a short one here. Only a gap on both is the server being held up; the diagnostics log called every sleep a stall
+    // (2026-11-29: five "held up for 44.5s"-style lines, each just before "The computer was unlocked").
+    let lastUp = performance.now();
     const t = setInterval(() => {
       const t2 = this.now();
-      this.lag = Math.max(0, t2 - last - 500);
+      const up = performance.now();
+      this.lag = Math.max(0, Math.min(t2 - last, up - lastUp) - 500);
       // Seconds without a turn: every socket on this server went unanswered meanwhile, and a drop of all of them follows one.
       if (this.lag > 3000) console.warn(`[stall] the server was held up for ${(this.lag / 1000).toFixed(1)}s`);
       last = t2;
+      lastUp = up;
     }, 500);
     t.unref?.();
   }

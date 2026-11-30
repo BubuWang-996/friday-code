@@ -93,6 +93,16 @@ export async function pluginSkillDirs(home: string): Promise<string[]> {
 
 /** How many skills a note names, and how much of each one's description, so a machine with hundreds stays a short read. */
 const MAX_SKILLS = 80;
+
+/**
+ * Another coding tool's own built-in skills, which it ships for features only it has: Cursor's (its Canvas, its hooks), Codex's system
+ * skills, Antigravity's (its swarm, its workflows), and the ones VS Code's agent hosts sync for Copilot and Codex (its session buttons:
+ * commit, merge, fix CI). Offered to another tool they gave it instructions it couldn't follow ("You MUST use a canvas"), and on this
+ * computer they were 67 of the 69 skills in the note sent with every turn: about 2,400 tokens a turn (2026-11-29). Skills the person
+ * installed, in any tool's folder, are still noted.
+ */
+const BUILT_IN = [/[/\\]\.cursor[/\\]skills-cursor$/, /[/\\]\.codex[/\\]skills[/\\]\.system$/, /[/\\]antigravity-cli[/\\]builtin[/\\]skills$/, /[/\\]\.vscode[/\\]agent-plugins[/\\]/];
+const builtIn = (dir: string) => BUILT_IN.some((re) => re.test(dir));
 const MAX_DESCRIPTION = 120;
 
 const clipped = (s: string) => {
@@ -114,7 +124,7 @@ export async function skillsNote(tool: EngineTool, cwd: string, home = homedir()
   const native = [...nativeDirs(tool, cwd, home).map((d) => path.resolve(d)), ...(tool === "claude" ? plugins : []), ...extra.filter((x) => x.tool === tool).map((x) => path.resolve(x.dir))];
   // The repository's, where the Skills page finds them too (each tool's folder, and a package's a folder down).
   const project = await import("./skill-library.js").then((m) => m.projectSkillDirs(cwd)).catch(() => [] as string[]);
-  const others = [...skillDirs(cwd, home).map((d) => path.resolve(d)), ...project.map((d) => path.resolve(d)), ...plugins, ...extra.map((x) => path.resolve(x.dir))].filter((d, i, all) => !native.includes(d) && all.indexOf(d) === i);
+  const others = [...skillDirs(cwd, home).map((d) => path.resolve(d)), ...project.map((d) => path.resolve(d)), ...plugins, ...extra.map((x) => path.resolve(x.dir))].filter((d, i, all) => !native.includes(d) && all.indexOf(d) === i && !builtIn(d));
   const seen = new Set((await Promise.all(native.map(skillsIn))).flat().map((s) => s.name));
   const found: MachineSkill[] = [];
   for (const s of (await Promise.all(others.map(skillsIn))).flat()) {
