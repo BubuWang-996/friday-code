@@ -130,7 +130,8 @@ export async function imagePlan(s: SandboxSetup, folder: string): Promise<ImageP
     baseKey = "image" in parsed ? parsed.image : await readFile(parsed.dockerfile, "utf8").catch(() => parsed.dockerfile);
   } else if (f.base === "dockerfile") {
     const df = path.join(folder, f.dockerfile ?? ".friday/sandbox.Dockerfile");
-    if (!existsSync(df)) throw new Error(`There's no ${path.relative(folder, df)} in ${path.basename(folder)}.`);
+    // Said as the project writes its paths (.friday/sandbox.Dockerfile), on Windows too.
+    if (!existsSync(df)) throw new Error(`There's no ${path.relative(folder, df).split(path.sep).join("/")} in ${path.basename(folder)}.`);
     base = { tag: "", dockerfile: df, context: folder };
     baseKey = await readFile(df, "utf8");
   }
