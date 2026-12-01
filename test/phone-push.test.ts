@@ -2,7 +2,7 @@
 // reads them, each once, only to phones that said where, and none while phone access is off.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createDecipheriv, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import https from "node:https";
 import http from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -84,7 +84,10 @@ test("each wait is sent once to each phone, sealed with its own key; a phone App
   assert.equal(open(keys.b, sent[1]!.sealed).sid, "s1");
   assert.throws(() => open(keys.a, sent[1]!.sealed), "each phone's own key");
   assert.equal(sent[0]!.level, "time-sensitive");
-  assert.ok(!sent[0]!.thread.includes("s1"), "the service never learns the session");
+  // The session, hashed with the phone's own key: the service never learns which session it is. Checked as the hash itself, not by
+  // the absence of "s1", which a random base64url hash holds about one time in 200 (macOS CI, 2026-12-01).
+  assert.equal(sent[0]!.thread, createHash("sha256").update(`${keys.a.toString("base64")}:s1`).digest("base64url").slice(0, 22), "the service never learns the session");
+  assert.notEqual(sent[0]!.thread, "s1");
   assert.deepEqual(gone, ["b"]);
   assert.equal(await push.notify([approval]), 0, "the same wait isn't sent twice");
   assert.equal(await push.notify([{ ...approval, seq: 9, kind: "stopped", approval: undefined }]), 1);
