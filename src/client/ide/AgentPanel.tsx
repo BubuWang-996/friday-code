@@ -5,7 +5,7 @@ import type { Identity } from "../storage.js";
 import type { GithubIssues, InboxIssue } from "../../issues.js";
 import { EngineMark } from "../BrandMarks.js";
 import { Icon } from "../icons.js";
-import { MenuButton } from "../ui.js";
+import { MenuButton, type MenuItem } from "../ui.js";
 import { ENGINE_NAMES, MAIN_LANE, type EngineTool } from "../../types.js";
 import type { AskLane } from "../Activity.js";
 import { getMode, IdeChatContext, setIdeRoot, swapMode, type QuietStart } from "./mode.js";
@@ -370,6 +370,34 @@ export function AgentPanel({
     window.addEventListener("friday:send-away", on);
     return () => window.removeEventListener("friday:send-away", on);
   }, []);
+  // Self-review: the agent reviews its own diff before the pull request (Arun, 2026-11-19: "The agent reviews its own diff the way a
+  // senior engineer would… and fixes what it finds before you see it"). To this chat's session only, and what came of it said.
+  const selfReview = () => {
+    if (!sid || reviewing) return;
+    setReviewing(true);
+    setReviewNote("");
+    const ask: AskLane = { lane: MAIN_LANE, sid, text: SELF_REVIEW_ASK, reply: (r) => { setReviewing(false); setReviewNote(r.ok ? "" : r.error || "That didn't send"); } };
+    window.dispatchEvent(new CustomEvent("friday:ask-lane", { detail: ask }));
+    if (!ask.handled) { setReviewing(false); setReviewNote("Open the chat to send that"); }
+  };
+  const selfReviewRef = useRef(selfReview);
+  selfReviewRef.current = selfReview;
+  // The palette's Self-review (palette-run.ts): this chat's, through the same guard.
+  useEffect(() => {
+    const on = (e: Event) => {
+      if ((e as CustomEvent<string>).detail === nowOn.current.sid) selfReviewRef.current();
+    };
+    window.addEventListener("friday:self-review", on);
+    return () => window.removeEventListener("friday:self-review", on);
+  }, []);
+  const chatActs = (): MenuItem[] =>
+    sid && !over
+      ? [
+          { label: "Review changes", sub: "This branch's changes, in the IDE", icon: "columns", onSelect: () => window.dispatchEvent(new CustomEvent("friday:vsc-command", { detail: "reviewChanges" })) },
+          { label: "Self-review", sub: reviewNote || "It reviews its own diff before the pull request", icon: "shield", disabled: reviewing, onSelect: selfReview },
+          { heading: "" },
+        ]
+      : [];
   // Hand to a teammate (hand-to-mate.tsx): the same guard and the same tab as Send to Agents, "With <name>" in place of "Moved to Agents".
   const handAway = (mate: Mate) => {
     if (!chat || !app || sending.current.has(chat.sid)) return;
@@ -622,32 +650,9 @@ export function AgentPanel({
             </div>
           )}
         </div>
+        {/* Four buttons: New chat, its chats (History), More and Close (Arun, 2026-11-30: "i just need new chat, history and three
+            dot and close... three dot can contain those two other buttons as well"). Review changes and Self-review are in More. */}
         <div className="ia-head-acts">
-          {sid && !over && (
-            <button type="button" className="ia-icon" aria-label="Review changes" title="Review this branch's changes in the IDE" onClick={() => window.dispatchEvent(new CustomEvent("friday:vsc-command", { detail: "reviewChanges" }))}>
-              <Icon name="columns" size={14} />
-            </button>
-          )}
-          {sid && !over && (
-            <button type="button" className="ia-icon" aria-label="Self-review" title={reviewNote || "The agent reviews its own diff before the pull request"} disabled={reviewing} onClick={() => {
-              // Arun, 2026-11-19: "The agent reviews its own diff the way a senior engineer would… and fixes what it finds before you see it".
-              // To this chat's session only (Code's column stays mounted beside Agents), and what came of it said, not dropped.
-              setReviewing(true);
-              setReviewNote("");
-              const ask: AskLane = { lane: MAIN_LANE, sid, text: SELF_REVIEW_ASK, reply: (r) => { setReviewing(false); setReviewNote(r.ok ? "" : r.error || "That didn't send"); } };
-              window.dispatchEvent(new CustomEvent("friday:ask-lane", { detail: ask }));
-              if (!ask.handled) { setReviewing(false); setReviewNote("Open the chat to send that"); }
-            }}>
-              <Icon name="shield" size={14} />
-            </button>
-          )}
-          {sid && chat && !over && app && (
-            // "More": Send to Agents, then the Crew's teammates to hand the chat to (hand-to-mate.tsx). The wrapper is where the
-            // palette finds the button (palette-run.ts).
-            <div className="ia-hand">
-              <HandMenu identity={app.identity} busy={!!away} onPick={handAway} onSend={sendAway} />
-            </div>
-          )}
           {root && (
             <button type="button" className="ia-icon" aria-label="New chat" title="New chat" disabled={!sid && !over} onClick={() => (setMovedOn(null), showCodeChat(root, "new"))}>
               <Icon name="plus" size={14} />
@@ -669,6 +674,15 @@ export function AgentPanel({
               ]}
             />
           )}
+          {sid && chat && !over && app ? (
+            // "More": the chat's Review changes and Self-review, Send to Agents, then the Crew's teammates to hand the chat to
+            // (hand-to-mate.tsx). The wrapper is where the palette finds the button (palette-run.ts).
+            <div className="ia-hand">
+              <HandMenu identity={app.identity} busy={!!away} onPick={handAway} onSend={sendAway} first={chatActs} />
+            </div>
+          ) : sid && !over ? (
+            <MenuButton className="ia-icon" icon="more" label="More" end items={chatActs} />
+          ) : null}
           {onClose && (
             <button type="button" className="ia-icon" aria-label="Hide the chat" title={`Hide the chat (${MAC ? "⌘⌥B" : "Ctrl+Alt+B"})`} onClick={onClose}>
               <Icon name="x" size={14} />

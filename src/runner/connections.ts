@@ -6,6 +6,7 @@ import path from "node:path";
 import type { AcpMcpServer } from "./mcp-servers.js";
 import { builtInApp, providerOf } from "./builtin-apps.js";
 import { NO_WRITE, readJson, updateJson } from "../safe-file.js";
+import { blockedTools, hintOf, type AppLevel, type MateApps, type ToolHint } from "../mate-apps.js";
 
 /**
  * MCP servers set up once on this computer and handed to every coding tool Friday runs here (Arun, 2026-11-17: "Yes, build it",
@@ -67,6 +68,11 @@ export interface ConnStatus {
   tools?: number;
   /** Their names, for the page: what an agent can now do. */
   names?: string[];
+  /**
+   * What the server said of each tool that it annotated (readOnlyHint, destructiveHint), by name: which a crew mate given the app
+   * at Read or Draft may have (mate-apps.ts toolLevel). Tools it said nothing of are placed by their names.
+   */
+  hints?: Record<string, ToolHint>;
   /** Why not, in plain words. */
   error?: string;
   /** auth: a key or sign-in was refused; start: it couldn't start; protocol: it answered, but not as an MCP server. */
@@ -382,8 +388,10 @@ const PROTOCOL = "2025-06-18";
 export async function testConnection(c: Pick<Connection, "transport" | "command" | "args" | "env" | "url" | "headers">, ms = 30_000): Promise<ConnStatus> {
   const at = Date.now();
   try {
-    const tools = c.transport === "stdio" ? await testStdio(c, ms) : c.transport === "sse" ? await testSse(c, Math.min(ms, 20_000)) : await testHttp(c, Math.min(ms, 20_000));
-    return { ok: true, at, tools: tools.length, names: tools.slice(0, 200) };
+    const listed = c.transport === "stdio" ? await testStdio(c, ms) : c.transport === "sse" ? await testSse(c, Math.min(ms, 20_000)) : await testHttp(c, Math.min(ms, 20_000));
+    const names = listed.slice(0, 200).map((t) => t.name);
+    const hints = Object.fromEntries(listed.slice(0, 200).flatMap((t) => (t.hint ? [[t.name, t.hint]] : [])));
+    return { ok: true, at, tools: listed.length, names, ...(Object.keys(hints).length ? { hints } : {}) };
   } catch (e) {
     const f = e as ConnError;
     return { ok: false, at, error: f.plain ?? "It didn't answer as an MCP server.", kind: f.kind ?? "protocol" };
@@ -402,7 +410,16 @@ class ConnError extends Error {
   }
 }
 
-function testStdio(c: Pick<Connection, "command" | "args" | "env">, ms: number): Promise<string[]> {
+/** A tool as a server listed it: its name, and what it said of it. */
+type Listed = { name: string; hint?: ToolHint };
+const listedOf = (tools: unknown): Listed[] =>
+  (Array.isArray(tools) ? tools : []).flatMap((t: any) => {
+    if (!t?.name) return [];
+    const hint = hintOf(t.annotations);
+    return [{ name: String(t.name), ...(hint ? { hint } : {}) }];
+  });
+
+function testStdio(c: Pick<Connection, "command" | "args" | "env">, ms: number): Promise<Listed[]> {
   return new Promise((resolve, reject) => {
     const win = process.platform === "win32";
     let child;
@@ -414,7 +431,7 @@ function testStdio(c: Pick<Connection, "command" | "args" | "env">, ms: number):
     }
     let buf = "";
     let done = false;
-    const tools: string[] = [];
+    const tools: Listed[] = [];
     const finish = (err: ConnError | null) => {
       if (done) return;
       done = true;
@@ -454,7 +471,7 @@ function testStdio(c: Pick<Connection, "command" | "args" | "env">, ms: number):
           send({ id: 2, method: "tools/list", params: {} });
         } else if (typeof m.id === "number" && m.id >= 2) {
           if (m.error) return finish(new ConnError(`It wouldn't list its tools: ${String(m.error.message ?? "no reason given").slice(0, 160)}`, "protocol"));
-          for (const t of m.result?.tools ?? []) if (t?.name) tools.push(String(t.name));
+          tools.push(...listedOf(m.result?.tools));
           const next = m.result?.nextCursor;
           if (next && m.id < 12) send({ id: m.id + 1, method: "tools/list", params: { cursor: next } });
           else finish(null);
@@ -502,7 +519,7 @@ async function rpcAnswer(r: Response, id: number): Promise<any> {
   }
 }
 
-async function testHttp(c: Pick<Connection, "url" | "headers">, ms: number): Promise<string[]> {
+async function testHttp(c: Pick<Connection, "url" | "headers">, ms: number): Promise<Listed[]> {
   const signal = AbortSignal.timeout(ms);
   let session = "";
   const post = async (body: Record<string, unknown>) => {
@@ -525,14 +542,14 @@ async function testHttp(c: Pick<Connection, "url" | "headers">, ms: number): Pro
   const hello = await rpcAnswer(init, 1);
   if (hello.error) throw new ConnError(`It refused to start a session: ${String(hello.error.message ?? "").slice(0, 160)}`, "protocol");
   await post({ method: "notifications/initialized" }).then((r) => r.body?.cancel().catch(() => {}));
-  const tools: string[] = [];
+  const tools: Listed[] = [];
   let cursor: string | undefined;
   for (let id = 2; id < 12; id++) {
     const r = await post({ id, method: "tools/list", params: cursor ? { cursor } : {} });
     if (!r.ok) throw refused(r);
     const m = await rpcAnswer(r, id);
     if (m.error) throw new ConnError(`It wouldn't list its tools: ${String(m.error.message ?? "").slice(0, 160)}`, "protocol");
-    for (const t of m.result?.tools ?? []) if (t?.name) tools.push(String(t.name));
+    tools.push(...listedOf(m.result?.tools));
     cursor = m.result?.nextCursor;
     if (!cursor) break;
   }
@@ -540,7 +557,7 @@ async function testHttp(c: Pick<Connection, "url" | "headers">, ms: number): Pro
 }
 
 /** The older SSE transport: a stream that names where to post, and answers on the stream. */
-async function testSse(c: Pick<Connection, "url" | "headers">, ms: number): Promise<string[]> {
+async function testSse(c: Pick<Connection, "url" | "headers">, ms: number): Promise<Listed[]> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), ms);
   try {
@@ -602,7 +619,7 @@ async function testSse(c: Pick<Connection, "url" | "headers">, ms: number): Prom
     await post({ method: "notifications/initialized" });
     await post({ id: 2, method: "tools/list", params: {} });
     const m = await wait(2);
-    return (m.result?.tools ?? []).filter((t: any) => t?.name).map((t: any) => String(t.name));
+    return listedOf(m.result?.tools);
   } catch (e) {
     if (ctl.signal.aborted && !(e instanceof ConnError)) throw new ConnError(`It didn't answer within ${Math.round(ms / 1000)} seconds.`, "timeout");
     throw e;
@@ -699,6 +716,10 @@ export async function claudeCodeServers(): Promise<Record<string, Record<string,
 
 /** A server as each tool's config names it, its values filled in. */
 export interface Mounted {
+  /** Its id in Connections; none for one from the person's own Claude Code setup. */
+  id?: string;
+  /** Its tools as its last test listed them, for holding a crew mate to a level (mateServers). */
+  listed?: { names: string[]; hints?: Record<string, ToolHint> };
   name: string;
   transport: Transport;
   command?: string;
@@ -717,7 +738,7 @@ export async function mountedServers(forTool: string): Promise<Mounted[]> {
   const out: Mounted[] = [];
   for (const c of s.servers.filter((x) => x.enabled && !RESERVED.has(x.name))) {
     const headers = await authHeaders(c).catch(() => c.headers);
-    out.push({ name: c.name, transport: c.transport, ...(c.command ? { command: c.command, args: c.args ?? [] } : {}), ...(c.env ? { env: c.env } : {}), ...(c.url ? { url: c.url } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}) });
+    out.push({ id: c.id, ...(c.status?.names ? { listed: { names: c.status.names, ...(c.status.hints ? { hints: c.status.hints } : {}) } } : {}), name: c.name, transport: c.transport, ...(c.command ? { command: c.command, args: c.args ?? [] } : {}), ...(c.env ? { env: c.env } : {}), ...(c.url ? { url: c.url } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}) });
   }
   if (s.claudeCode && forTool !== "claude") {
     const taken = new Set(out.map((m) => m.name));
@@ -729,6 +750,42 @@ export async function mountedServers(forTool: string): Promise<Mounted[]> {
     }
   }
   return out;
+}
+
+/** A crew mate's hold on one server it was given: its level, its tools above that (by their own names), and those within it. */
+export interface Held {
+  level: AppLevel;
+  blocked: string[];
+  allowed: string[];
+}
+
+/**
+ * What a crew mate's turn gets of the servers (mate-apps.ts): only those given to it, and of each, at Read or Draft, the tools
+ * within that level, by what the server said of them or else their names. One from the person's own Claude Code setup (no id) is
+ * never given. One whose tools aren't known (never listed) is held back below Act: what it would hand out can't be told.
+ */
+export function mateServers(servers: Mounted[], apps: MateApps): { servers: Mounted[]; held: Record<string, Held> } {
+  const out: Mounted[] = [];
+  const held: Record<string, Held> = {};
+  for (const m of servers) {
+    const a = m.id ? apps[m.id] : undefined;
+    if (!a) continue;
+    if (a.level !== "act" && !m.listed?.names.length) continue;
+    const names = m.listed?.names ?? [];
+    const blocked = blockedTools(names, m.listed?.hints, a.level);
+    out.push(m);
+    held[m.name] = { level: a.level, blocked, allowed: names.filter((n) => !blocked.includes(n)) };
+  }
+  return { servers: out, held };
+}
+
+/**
+ * Claude Code's deny rules for a crew mate (--disallowedTools, which hold in every permission mode): each tool of a server it was
+ * given above its level, and every server of the person's own Claude Code setup (which Claude Code loads by itself) by name.
+ */
+export function claudeDenied(held: Record<string, Held>, ownServers: readonly string[]): string[] {
+  const given = new Set(Object.keys(held));
+  return [...Object.entries(held).flatMap(([server, h]) => h.blocked.map((t) => `mcp__${server}__${t}`)), ...ownServers.filter((n) => !given.has(n) && !RESERVED.has(n)).map((n) => `mcp__${n}`)];
 }
 
 /** Claude Code: its --mcp-config, written to a file only this person can read, as it carries the servers' keys. */
@@ -753,8 +810,10 @@ const envName = (server: string, key: string) => `FRIDAY_MCP_${`${server}_${key}
  * Codex: `-c mcp_servers.<name>.*` before the subcommand, with every key in Codex's own environment, named on the command line
  * only (env_vars, env_http_headers), so no key is on it. The older SSE transport Codex doesn't take is left out.
  */
-export function codexMount(servers: Mounted[]): { args: string[]; env: Record<string, string> } {
+export function codexMount(servers: Mounted[], held?: Record<string, Held>, /** A crew mate's: the servers of the person's own Codex setup, turned off for it. */ off: readonly string[] = []): { args: string[]; env: Record<string, string> } {
   const args: string[] = [];
+  const mounted = new Set(servers.map((m) => m.name));
+  for (const n of off) if (/^[\w-]+$/.test(n) && !mounted.has(n)) args.push("-c", `mcp_servers.${n}.enabled=false`);
   const env: Record<string, string> = {};
   for (const m of servers) {
     // Names are kept to a-z, 0-9, - and _ (clean), plain TOML keys: Codex splits a -c path on its dots.
@@ -776,8 +835,18 @@ export function codexMount(servers: Mounted[]): { args: string[]; env: Record<st
       }
       if (Object.keys(hv).length) args.push("-c", `${k}.env_http_headers=${toml(hv)}`);
     }
+    // A crew mate's at Read or Draft: only the tools within it, by Codex's own allow list for a server.
+    const h = held?.[m.name];
+    if (h && h.level !== "act" && (m.transport === "stdio" || m.transport === "http")) args.push("-c", `${k}.enabled_tools=${toml(h.allowed)}`);
   }
   return { args, env };
+}
+
+/** The servers in the person's own Codex setup (config.toml's [mcp_servers.<name>]), by name: Codex loads them by itself. */
+export async function codexOwnServers(): Promise<string[]> {
+  const home = process.env.CODEX_HOME || path.join(homedir(), ".codex");
+  const text = await readFile(path.join(home, "config.toml"), "utf8").catch(() => "");
+  return [...new Set([...text.matchAll(/^\s*\[mcp_servers\.(?:"([^"\]]+)"|([\w-]+))\]\s*$/gm)].map((m) => m[1] ?? m[2]!))];
 }
 
 /** An ACP tool: the servers with the conversation, as the project's own are (mcp-servers.ts). */

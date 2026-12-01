@@ -87,6 +87,13 @@ export type FileChange = "added" | "modified" | "deleted" | "renamed";
 
 const BADGE: Record<FileChange, [string, string]> = { added: ["A", "Added"], modified: ["M", "Modified"], deleted: ["D", "Deleted"], renamed: ["R", "Renamed"] };
 
+/**
+ * How many of an open file's rows are drawn at first; the rest a press away. A session's diff since it began grows with the work,
+ * and every line of it was drawn in the Changes panel, under a 640px box that shows forty: a long run's panel grew by every line
+ * the agents changed (soak, 2026-11-30: thirty elements a turn, without end). A comment past them draws them all.
+ */
+const DRAW_ROWS = 400;
+
 function DiffViewDrawn({
   path,
   status,
@@ -188,6 +195,10 @@ function DiffViewDrawn({
   const at = useMemo(() => new Map(lines.map((l, i) => [l.id, i])), [lines]);
   const marks = useMemo(() => (open ? wordMarks(lines) : new Map<string, [number, number]>()), [open, lines]);
   const rows = useMemo(() => (open && mode === "split" ? splitRows(lines) : []), [open, mode, lines]);
+  const [drawAll, setDrawAll] = useState(false);
+  const all = drawAll || (!!annotations && Object.keys(annotations).length > 0);
+  const drawn = mode === "split" ? rows.length : lines.length;
+  const cap = all ? drawn : DRAW_ROWS;
   const { dir, name } = splitPath(path);
   // A changed picture shows as the picture it is now: its patch is bytes, or nothing (Arun, 2026-11-18: "be able to see in the side
   // panels and stuff too"). Through the session, as the chat shows one (LiveBlock localPicture).
@@ -333,7 +344,7 @@ function DiffViewDrawn({
           <div className={`${styles.diffBody} ${mode === "split" ? "dv-split-body" : ""}`} style={{ maxHeight, overflowY: "auto" }}>
             {mode === "split" ? (
               <div className="dv-split">
-                {rows.map((r, i) => {
+                {rows.slice(0, cap).map((r, i) => {
                   if ("hunk" in r)
                     return (
                       <div key={r.hunk.id} className="dv-hunk">
@@ -369,7 +380,7 @@ function DiffViewDrawn({
               </div>
             ) : (
               <div className={styles.diffLines}>
-                {lines.map((l) => {
+                {lines.slice(0, cap).map((l) => {
                   // Hunk headers ("@@ … @@") carry no line number and nothing to comment on.
                   const hunk = l.oldLine === undefined && l.newLine === undefined;
                   const kind = l.type === "added" ? "add" : l.type === "removed" ? "del" : "ctx";
@@ -390,6 +401,11 @@ function DiffViewDrawn({
                   );
                 })}
               </div>
+            )}
+            {drawn > cap && (
+              <button type="button" className="btn ghost small dv-more" onClick={() => setDrawAll(true)}>
+                Show {drawn - cap} more line{drawn - cap === 1 ? "" : "s"}
+              </button>
             )}
           </div>
         </>

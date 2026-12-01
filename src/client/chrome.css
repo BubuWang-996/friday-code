@@ -139,7 +139,8 @@ html .modal.confirm .confirm-actions .btn.destructive:hover:not(:disabled) { bac
    foot of the window's middle. Radius 10, 12px 14px, 13/500/20 in ink on the popover surface, the toast's ring and drop; it lifts
    in from the edge on the SHEET curve. */
 html .toast {
-  bottom: 24px; max-width: min(420px, calc(100vw - 32px)); padding: 12px 14px; border: 0; border-radius: 10px;
+  /* Above the message box, never on it: at 24px it covered what was being typed. */
+  bottom: 120px; max-width: min(420px, calc(100vw - 32px)); padding: 12px 14px; border: 0; border-radius: 10px;
   background: var(--ch-pop); color: var(--ink); font: 500 13px/20px var(--font);
   box-shadow: 0 0 0 .5px var(--border-strong), 0 1px 2px rgb(0 0 0 / .4), 0 12px 28px -10px rgb(0 0 0 / .6);
   animation: ch-toast-in .42s var(--ch-sheet) both;
@@ -206,3 +207,11 @@ html .upd-prog { height: 4px; border-radius: 2px; background: var(--ch-f6); }
 html .upd-prog > span { transition: width .6s var(--ch-sheet); }
 html .upd-notes { font-size: 12px; line-height: 16px; color: var(--text-muted); }
 html .upd-notes:hover { color: var(--ink); }
+
+/* Under a message asked from Work: which artifact and passage it was about (Activity.tsx workAskOf). */
+.work-ask-about { display: block; margin-top: 4px; color: var(--text-muted); font-size: 12px; line-height: 16px; }
+
+/* The status colours (Work's tints, the canvas, goals), defined once for the whole app. Light ones each read at 4.5:1 or more on
+   their own 11–13% tint, over white or the warm card (design audit, 2026-11-30): amber and green were 4.2 and 4.3. */
+:root { --t-blue: #2a57bd; --t-green: #167349; --t-amber: #8f5600; --t-red: #ad2a42; --t-purple: #6b44bb; --t-pink: #a8336a; --t-teal: #0e6a71; --t-gray: var(--ink-2); }
+html.dark { --t-blue: #7aa5ff; --t-green: #5dd39e; --t-amber: #f2b453; --t-red: #ff8095; --t-purple: #b79bff; --t-pink: #ff8cc0; --t-teal: #5fd0d8; }

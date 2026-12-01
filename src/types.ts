@@ -306,7 +306,7 @@ export const TOOL_INFO: Record<EngineTool, ToolInfo> = {
     install: { npm: "@ampcode/cli" },
     tint: "#f34e3f",
     usage: "https://ampcode.com/settings",
-    note: "Runs only in Auto: it doesn't ask before it acts.",
+    note: "Runs only in Full access: it doesn't ask before it acts.",
   },
   // Meta's coding agent, over its own protocol (runner/adapters.ts muse). It doesn't run on Windows outside WSL.
   muse: {
@@ -338,7 +338,7 @@ export const TOOL_INFO: Record<EngineTool, ToolInfo> = {
     docs: "https://aider.chat/docs/",
     install: { windows: 'powershell -ExecutionPolicy ByPass -c "irm https://aider.chat/install.ps1 | iex"', unix: "curl -LsSf https://aider.chat/install.sh | sh" },
     tint: "#14b014",
-    note: "Runs in Auto or Plan: it doesn't ask before each change. Set a provider's API key (Anthropic, OpenAI and others) where it runs. It has no MCP, so it can't use the tools for talking to the other agents.",
+    note: "Runs in Full access or Plan: it doesn't ask before each change. Set a provider's API key (Anthropic, OpenAI and others) where it runs. It has no MCP, so it can't use the tools for talking to the other agents.",
   },
   // Charm's coding agent, in plain text: one `crush run` a turn (runner/adapters.ts crush).
   crush: {
@@ -347,7 +347,7 @@ export const TOOL_INFO: Record<EngineTool, ToolInfo> = {
     docs: "https://github.com/charmbracelet/crush",
     install: { npm: "@charmland/crush" },
     tint: "#6b50ff",
-    note: "Runs in Auto or Plan: a run approves its own tool calls, so Plan hides its editing and shell tools.",
+    note: "Runs in Full access or Plan: a run approves its own tool calls, so Plan hides its editing and shell tools.",
   },
   // Augment Code's coding agent, over its ACP server (`auggie --acp`).
   auggie: {
@@ -411,9 +411,9 @@ export type EngineMode = "plan" | "edits" | "full";
  *   so it can read and answer but not change anything.
  */
 export const TOOL_MODES: Partial<Record<EngineTool, { modes: EngineMode[]; why: string }>> = {
-  amp: { modes: ["full"], why: "Amp can't ask before it acts and has no plan mode, so it runs only in Auto, where your go-ahead list can't hold it." },
-  aider: { modes: ["full", "plan"], why: "Aider can't ask before each change, so it runs in Auto, where your go-ahead list can't hold it, or in Plan (its ask mode, which changes nothing)." },
-  crush: { modes: ["full", "plan"], why: "Crush can't ask before each change, so it runs in Auto, where your go-ahead list can't hold it, or in Plan (its editing and shell tools hidden)." },
+  amp: { modes: ["full"], why: "Amp can't ask before it acts and has no plan mode, so it runs only in Full access." },
+  aider: { modes: ["full", "plan"], why: "Aider can't ask before each change, so it runs in Full access, or in Plan (its ask mode, which changes nothing)." },
+  crush: { modes: ["full", "plan"], why: "Crush can't ask before each change, so it runs in Full access, or in Plan (its editing and shell tools hidden)." },
 };
 
 /**
@@ -447,7 +447,7 @@ export interface RepoCall {
   /** `apply`: a separate copy's work, brought into the folder it was copied from. */
   /** `terminal`: the line that carries the lane's conversation on in the person's own terminal (terminal-line.ts); with `query` "closed", that it is back. */
   /** `baseline`: `command` run in a throwaway copy at the commit `ref`, never in the folder (baseline.ts). */
-  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch";
+  op: "tree" | "read" | "search" | "write" | "edit" | "shell" | "baseline" | "checkpoint" | "restore" | "commit" | "publish" | "remote" | "branches" | "switch" | "prcomments" | "prstatus" | "prchecks" | "prdetail" | "preview" | "ios" | "environment" | "context" | "bgstart" | "bgread" | "bgstop" | "diff" | "commands" | "apply" | "status" | "log" | "show" | "gitdiff" | "stage" | "unstage" | "discard" | "hunk" | "pull" | "compare" | "terminal" | "renamebranch" | "symbol";
   /** For `stage`, `unstage` and `discard`: the files. */
   paths?: string[];
   /** For `hunk`: one hunk as a unified diff with its file header, applied to the index (`cached`) or taken back (`reverse`). */
@@ -707,7 +707,7 @@ export function mayBorrow(s: { driver: { id: string } | null; laneDrivers: Recor
 
 /** Why a yes to a command on somebody else's Manual machine doesn't count: only its host may give it. */
 export function hostOnlyYes(host: string): string {
-  return `${host}'s computer is in Manual, so only ${host} can say yes to commands on it. Ask ${host}, or ${host} can switch it to Auto.`;
+  return `${host}'s computer is in Manual, so only ${host} can say yes to commands on it. Ask ${host}, or ${host} can switch it to Full access.`;
 }
 
 /** The connected machine a lane's folder calls go to: its own, otherwise the first it may borrow, in the session's order. */
@@ -783,10 +783,19 @@ export interface EngineInfo {
    */
   handMode?: EngineMode;
   /**
-   * Auto without the go-ahead list: everything runs unasked, shipping, sending and deleting included (Arun, 2026-11-18: Auto
-   * follows the guidelines other agent apps keep, with this as the way out). Only ever with `mode` full; never a teammate's.
+   * Full access: everything runs unasked, shipping, sending and deleting included. What a person's full mode is since Auto went
+   * (Arun, 2026-11-30: "get rid of auto mode and only have full access"); only ever with `mode` full; never a crew mate's.
    */
   fullAccess?: true;
+  /** Held to the go-ahead list though it is nobody's crew mate: a Captain's own agent, acting on its own. Brought back so on a restart. */
+  guarded?: true;
+  /** Its tool runs in a Docker sandbox: only its folders mounted (runner/sandbox.ts). Brought back so on a restart. */
+  sandbox?: { network: boolean };
+  /**
+   * The folders beside its own it works in (a multi-repo session's other repos, runner opts.dirs), as its runner says them on
+   * attaching and whenever they change (folder.dirs): the sidebar lists its thread under each of their projects too.
+   */
+  dirs?: string[];
   /** The repo the lane was set up for, so another computer can clone it first. */
   repo?: string;
   /**
@@ -1301,6 +1310,8 @@ export type EventBody =
   /** The folder moved to another branch. */
   /** noticed: nobody switched through Friday; a listing found the folder on another branch (an agent's or a terminal's git switch). */
   | { type: "folder.switched"; branch: string; from: string; noticed?: true }
+  /** The folders beside its own a lane works in, changed while it runs (EngineInfo.dirs). */
+  | { type: "folder.dirs"; dirs: string[] }
   /** Somebody ran a command in the folder themselves, rather than asking an agent to. */
   | { type: "folder.ran"; command: string; output: string; isError?: boolean }
   /** Somebody edited a file in the folder by hand. */
@@ -1570,6 +1581,11 @@ export type EventBody =
   | { type: "team.selfrun"; on: boolean; goal?: string; /** Its end time (team-budget.ts RunBudget.until), which is when the goal is due. */ due?: number; why?: string; /** Stopped by its budget or end time (team-budget.ts). */ budget?: true }
   /** A teammate (on `lane`) stopped taking new turns for its budget or hours (team-budget.ts), said once where its work waits: its queue is kept. */
   | { type: "team.budget"; name: string; lane: string; why: "quiet" | "hours" | "tokens" | "usd" | "plan"; until: number | null; text: string }
+  /**
+   * A crew mate's turn changed its memory (crew-knowledge.ts afterRun): a quiet line under its reply, "Ivy learned: …", with Undo.
+   * `change` is the change in its memory's history (mate-memory.ts); `of`, on one with `undone`, the seq of the line it undid.
+   */
+  | { type: "mate.learned"; mate: string; name: string; change: string; lines: string[]; more?: number; sections?: string[]; undone?: true; of?: number }
   /** The agent on this lane has read the team updates up to `upTo`: it checked (check_messages) or a turn carried them to it. */
   | { type: "mesh.read"; upTo: number }
   | { type: "peer.sent"; to: { sid: string; title: string; lane: string; name: string }; text: string; held: boolean; /** Sent as a question its agent waits on (ask_session), by the ask's id. */ ask?: string }
@@ -1608,7 +1624,7 @@ export type EventBody =
    */
   | { type: "run.quiet"; since: number; command?: string; nudged?: boolean }
   /** A go-ahead (engine.approval `id`) Friday said yes to as the person, the crew mate being trusted with its kind (Teammate.trust). */
-  | { type: "goahead.trusted"; id: string; tag: string; name: string }
+  | { type: "goahead.trusted"; id: string; tag: string; name: string; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string }
   /** Somebody set this lane's agent to carry on by itself at `at`: its coding tool ran out of usage and that is when it comes back. */
   | { type: "resume.scheduled"; at: number; /** Set by Friday, for the person who asked: the agent ran out of usage and no other could take it (limit-handoff.ts). */ auto?: true }
   /** That timed carry-on is off: called off by a person, or it couldn't go ahead (`why`). */

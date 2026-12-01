@@ -28,5 +28,16 @@ export function reposOf(state: SessionState | null | undefined): RepoUse[] {
     if (!had || lane === MAIN_LANE) by.set(name, { name, branch: lane === MAIN_LANE || !had ? e.branch : had.branch, live: !!had?.live || e.online, ...(made || had?.made ? { made: true } : {}), path, ...(worktree ? { worktree: true, cwd } : {}) });
     else had.live = had.live || e.online;
   }
+  // Then the repos a person's lane works in beside its own (EngineInfo.dirs; Arun, 2026-11-30: "list the multi-repo thread under
+  // each project in the sidebar too", mock B): after every lane's folder, so the thread's home stays first. A crew mate's or a
+  // Captain's own lane (guarded) is left out: its folders beside its own are knowledge and rooms, not repos it works in.
+  for (const e of Object.values(state.engines)) {
+    if (e.guarded) continue;
+    for (const dir of e.dirs ?? []) {
+      const name = dir.split(/[\\/]/).filter(Boolean).pop();
+      if (!name || by.has(name) || /[\\/]Friday[\\/]Projects[\\/]/.test(dir)) continue;
+      by.set(name, { name, live: e.online, path: dir });
+    }
+  }
   return [...by.values()];
 }

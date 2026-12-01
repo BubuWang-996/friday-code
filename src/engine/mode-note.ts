@@ -38,7 +38,7 @@ export function capReason(events: readonly SessionEvent[], pending: readonly num
   return `this turn carries a message from someone other than ${host}`;
 }
 
-const NAME: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Auto" };
+const NAME: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Full access" };
 
 /**
  * The line that leads a turn's prompt about its mode. `own`: the lane's mode; `cap`: what the turn is held to (othersCap),
@@ -54,7 +54,7 @@ export function modeLine(own: EngineMode, o: { cap?: EngineMode; why?: string; h
     : `[Friday] Your lane is on ${NAME[mode]}.`;
   const can =
     mode === "full"
-      ? "Change files, run commands and use the web without asking anyone: nothing needs switching or granting, so never ask the person to switch you to Auto or to give you permission. If something is still put to the person or refused, that is Friday's go-ahead list or the tool's own sandbox, not your mode: say what was refused and why, and carry on another way."
+      ? "Change files, run commands and use the web without asking anyone: nothing needs switching or granting, so never ask the person to switch modes or to give you permission. If something is still put to the person or refused, that is Friday's go-ahead list or the tool's own sandbox, not your mode: say what was refused and why, and carry on another way."
       : mode === "edits"
         ? `You may change files in the folder; each command is put to ${held ? o.host : "the person"} first and runs on their yes, so ask for one command at a time and wait for the answer.`
         : "Read and look around only, then say what you would change; don't change files. Commands to look around are put to the person first.";
@@ -62,6 +62,6 @@ export function modeLine(own: EngineMode, o: { cap?: EngineMode; why?: string; h
     ? ` Switching the lane won't lift this (it is already on ${NAME[own]}), so don't ask for that; ${o.host}'s own messages still run in ${NAME[own]}.`
     : mode === "full"
       ? ""
-      : ` Only the person can switch the lane${mode === "plan" ? " out of Plan" : " to Auto"}; if a step needs that, say which step and why.`;
+      : ` Only the person can switch the lane${mode === "plan" ? " out of Plan" : " to Full access"}; if a step needs that, say which step and why.`;
   return `${head} ${can}${tail}`;
 }

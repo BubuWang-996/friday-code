@@ -1,5 +1,7 @@
 // xterm styles the grid it draws; the panel styles everything around it.
 import { hereTerminalApi, laneTerminalApi, onTermDrop, terminalApi } from "./remoteTerminal.js";
+import { StateRing } from "./presence.js";
+import { onWoke } from "./wake.js";
 
 /**
  * Where shells come from: the desktop app's own (window.fridayDesktop.terminal), or the hosted Friday's way to a shell on another
@@ -543,6 +545,16 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
       });
       ro.observe(el);
       stop.push(() => ro.disconnect());
+      // Back from sleep: refitted to the panel as it is now and repainted whole, so the grid isn't the picture it had before
+      // (wake.ts). Nothing when it is put away.
+      stop.push(
+        onWoke(() => {
+          if (!el.clientWidth) return;
+          fit.fit();
+          api.resize(id, term.cols, term.rows);
+          term.refresh(0, term.rows - 1);
+        }),
+      );
 
       // xterm paints its own canvas, so it does not inherit anything: when the
       // app changes theme the grid keeps the colours it was built with, and
@@ -567,7 +579,7 @@ function LocalShell({ id, cwd, run, afterPrompt = false, onOutput, onOpenFile }:
       const before = screen;
       const r = await api.start({ id, cols: term.cols, rows: term.rows, ...(cwd ? { cwd } : {}) });
       if (dead) return;
-      if (!r.ok) return setErr(r.error ?? "Couldn't start a shell. Check the computer is connected and set to Auto.");
+      if (!r.ok) return setErr(r.error ?? "Couldn't start a shell. Check the computer is connected and set to Full access.");
       // The screen as it was: the running shell's own record when it is still there (it has everything, a reload included),
       // else what this tab kept, under a new shell after a restart. Then whatever arrived meanwhile.
       const old = r.resumed && typeof r.replay === "string" ? r.replay : before;
@@ -1075,7 +1087,7 @@ export function ViewToggle({ on, name, onToggle, size = 14, className = "" }: { 
 }
 
 /** The agent's coding tool in its own screen, in place of the chat: a real shell in the agent's folder, its tool on the conversation. */
-export function LaneTui({ sid, invite, lane, tool, title, machine, onBack }: { sid: string; invite: string; lane: string; tool: EngineTool; /** The agent's own name, when it isn't its tool's ("Reviewer"). */ title?: string; /** The computer the agent runs on (EngineInfo.machine), where its screen is. */ machine?: string; /** Back to Friday's own view of it, handed back. */ onBack: () => void }) {
+export function LaneTui({ sid, invite, lane, tool, title, machine, live, onBack }: { sid: string; invite: string; lane: string; tool: EngineTool; /** The agent's own name, when it isn't its tool's ("Reviewer"). */ title?: string; /** The computer the agent runs on (EngineInfo.machine), where its screen is. */ machine?: string; /** What its tool is doing in there, from its hooks (runner/tool-hooks.ts); absent until they say. */ live?: { state: "working" | "waiting" | "ready"; step?: string; at: number } | undefined; /** Back to Friday's own view of it, handed back. */ onBack: () => void }) {
   const key = `${sid}|${lane}`;
   // Its own agent's line only: kept from another agent, it started that agent's tool in this one's screen.
   const [had, setRun] = useState(() => ({ key, run: opened.get(key) ?? null }));
@@ -1097,7 +1109,15 @@ export function LaneTui({ sid, invite, lane, tool, title, machine, onBack }: { s
         <EngineMark tool={tool} size={14} />
         <span className="lane-tui-name">{title && title !== name ? `${title} · ${name}` : name}</span>
         {where && <span className="lane-tui-where" title={run!.cwd}>{where}</span>}
-        <span className="lane-tui-note">What's sent to it runs once it's waiting</span>
+        {/* What it is doing in there, from its own hooks (runner/tool-hooks.ts): until they say, the note on sending. */}
+        {live ? (
+          <span className={`lane-tui-live ${live.state}`} role="status">
+            <StateRing state={live.state === "working" ? "working" : live.state === "waiting" ? "needs" : "idle"} />
+            {live.state === "working" ? (live.step ? `Working · ${live.step}` : "Working") : live.state === "waiting" ? "Waiting for you" : "Ready"}
+          </span>
+        ) : (
+          <span className="lane-tui-note">What's sent to it runs once it's waiting</span>
+        )}
         <button type="button" className="ftui-link" onClick={onBack} title="Hand it back to Friday, in Friday's terminal view">
           Friday's view
         </button>

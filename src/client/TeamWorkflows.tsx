@@ -115,7 +115,12 @@ import { Dot, PageTabs, Tip, type DotState } from "@/components/dass/page-bits";
 import { StepSkill } from "./CrewSkills.js";
 import { WorkflowAsks } from "./WorkflowAsks.js";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { pollWhileShown } from "./app-push.js";
+import { MateCursor } from "./work-kit.js";
+import { CanvasToolbar, isPalDrag, NodeTag, Palette, palOf, Pill, PlusMenu, RunFoot, runPill, type NodeKind, type PalItem, type PillSay } from "./workflow-canvas-bits.js";
+import "./work-artifacts.css";
 import "./workflows.css";
+import "./workflow-canvas.css";
 
 type Draft = Omit<Workflow, "id" | "created" | "updated">;
 const JSON_BODY = { "Content-Type": "application/json" };
@@ -140,6 +145,34 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const blank = (): Draft => ({ name: "", on: true, room: TEAM_ROOM, trigger: { kind: "manual" }, steps: [], outcomes: { ...BLANK_OUTCOMES }, limits: { ...BLANK_LIMITS }, ask: "" });
 const draftOf = (w: WorkflowView): Draft => ({ name: w.name, on: w.on, room: w.room, trigger: w.trigger, steps: w.steps, outcomes: w.outcomes, limits: w.limits, ask: w.ask ?? "", ...(w.layout ? { layout: w.layout } : {}) });
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A piece of a crew mate's change, landing on the canvas in turn: the card it is on, what its pointer says, and whether it is new. */
+type Beat = { id: string; words: string; add: boolean };
+/** What changed from `a` to `b`, in reading order: what starts it, each step added or changed, then what happens after. */
+function beatsOf(a: Draft, b: Draft): Beat[] {
+  const was = new Map(a.steps.map((s) => [s.id, JSON.stringify(s)]));
+  const out: Beat[] = [];
+  if (JSON.stringify(a.trigger) !== JSON.stringify(b.trigger) || (!a.steps.length && !a.name && b.name)) out.push({ id: "trigger", words: "Setting what starts it", add: false });
+  packSteps(b.steps).forEach((s, i) => {
+    if (!was.has(s.id)) out.push({ id: s.id, words: `Adding step ${i + 1}`, add: true });
+    else if (was.get(s.id) !== JSON.stringify(s)) out.push({ id: s.id, words: `Changing step ${i + 1}`, add: false });
+  });
+  if (JSON.stringify(a.outcomes) !== JSON.stringify(b.outcomes)) out.push({ id: "outcomes", words: "Setting what happens after", add: false });
+  return out;
+}
+
+/** A trigger of a kind, as it starts out: weekday mornings, the first crew mate's turns, another room's board. */
+function triggerOf(k: TriggerKind, names: { pickable: { id: string }[]; rooms: { id: string }[] }, room: string): WorkflowTrigger {
+  return k === "schedule"
+    ? { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: WEEKDAYS, tz: TZ } }
+    : k === "webhook"
+      ? { kind: "webhook", secret: "" }
+      : k === "teammate"
+        ? { kind: "teammate", mate: names.pickable[0]?.id ?? "", on: "turn" }
+        : k === "board"
+          ? { kind: "board", room: names.rooms.find((r) => r.id !== room)?.id ?? TEAM_ROOM }
+          : { kind: "manual" };
+}
 
 const RUN_WORD: Record<WorkflowRun["status"], string> = { running: "Running", waiting: "Waiting", asking: "Needs your OK", done: "Done", stopped: "Stopped", failed: "Didn't finish", skipped: "Skipped" };
 const runMark = (s: WorkflowRun["status"]): TaskMarkState => (s === "running" ? "working" : s === "done" ? "done" : s === "failed" ? "blocked" : s === "asking" ? "review" : "open");
@@ -287,10 +320,9 @@ export function useCrewWorkflows(identity: Identity, on = true) {
   }, [identity]);
   useEffect(() => {
     if (!on) return;
-    void load();
-    // A run moves on by itself (its steps, then done): read again while the page is in sight.
-    const t = setInterval(() => document.visibilityState === "visible" && void load(), 5000);
-    return () => clearInterval(t);
+    // A run moves on by itself (its steps, then done), and a crew mate builds one with manage_workflow: read again when this
+    // computer's Friday says a workflow or a session changed (app.ts appChanged), or every 5s where nothing tells it.
+    return pollWhileShown(() => void load(), { every: 5000, on: ["workflows", "sessions"] });
   }, [load, on]);
 
   const runNow = async (w: WorkflowView, input?: string) => {
@@ -642,6 +674,61 @@ function Builder({
   );
   const fixes = checks.filter((c) => c.level === "fix");
   const live = underWay(view?.runs[0]) ? view.runs[0] : null;
+  // The run the canvas lights up: the one going, or the last one for ten minutes after it ended, while nothing here changed since.
+  const last = view?.runs[0];
+  const shown = live ?? (last?.ended && Date.now() - last.ended < 10 * 60_000 && !dirty ? last : null);
+
+  /**
+   * A crew mate building it (manage_workflow), watched here (Arun, 2026-11-30: "show the agents actually working and components
+   * appearing real time instead of just code being written"): the server's version is taken in while nothing here is unsaved, and
+   * what changed lands one piece at a time, the new steps rising in as the mate's pointer reaches them. With something unsaved here,
+   * it is offered instead of taken.
+   */
+  const seenAt = useRef(view?.updated ?? 0);
+  const [building, setBuilding] = useState<{ by: string; beats: Beat[]; at: number } | null>(null);
+  const [theirsWaiting, setTheirsWaiting] = useState<string | null>(null);
+  const take = (v: WorkflowView) => {
+    const next = draftOf(v);
+    const beats = beatsOf(saved, next);
+    setD(next);
+    setSaved(next);
+    setTheirsWaiting(null);
+    const by = v.edited && Date.now() - v.edited.at < 60_000 ? v.edited.by : null;
+    if (by && beats.length) setBuilding((b) => ({ by, beats: [...(b ? b.beats.slice(b.at).filter((x) => !beats.some((y) => y.id === x.id)) : []), ...beats], at: 0 }));
+  };
+  useEffect(() => {
+    if (!view || owner || view.updated <= seenAt.current) return;
+    seenAt.current = view.updated;
+    if (sameDraft(draftOf(view), d)) return void setSaved(draftOf(view));
+    if (!sameDraft(d, saved)) return void (view.edited && Date.now() - view.edited.at < 60_000 && setTheirsWaiting(view.edited.by));
+    take(view);
+  }, [view?.updated]); // eslint-disable-line react-hooks/exhaustive-deps
+  // One piece at a time: the first soon, each next a moment after, the pointer left on the last for a little, then gone.
+  useEffect(() => {
+    if (!building) return;
+    const t = setTimeout(() => setBuilding((b) => (!b ? b : b.at < b.beats.length ? { ...b, at: b.at + 1 } : null)), building.at === 0 ? 250 : building.at < building.beats.length ? 750 : 3200);
+    return () => clearTimeout(t);
+  }, [building]);
+  const hidden = useMemo(() => new Set(building ? building.beats.slice(building.at).filter((b) => b.add).map((b) => b.id) : []), [building]);
+  const beat = building && building.at > 0 ? building.beats[Math.min(building.at, building.beats.length) - 1] : null;
+  const cursor = building && beat ? { lane: names.mate(building.by)?.lane ?? "", on: beat.id, words: beat.words } : null;
+
+  /** What can be added, down the canvas's left: open on a wide canvas until it is put away, remembered. */
+  const [pal, setPalState] = useState(() => {
+    try {
+      return localStorage.getItem("friday.wf-palette") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setPal = (on: boolean) => {
+    setPalState(on);
+    try {
+      localStorage.setItem("friday.wf-palette", on ? "1" : "0");
+    } catch {
+      // A preference; the canvas works without it.
+    }
+  };
 
   const set = (change: Partial<Draft>) => setD((x) => ({ ...x, ...change }));
   const setStep = (sid: string, change: Partial<WorkflowStep>) => setD((x) => ({ ...x, steps: x.steps.map((s) => (s.id === sid ? { ...s, ...change } : s)) }));
@@ -667,11 +754,11 @@ function Builder({
     });
     setSel(id);
   };
-  const addStep = (col: number, alongside: boolean, kind: StepKind = "do") => {
+  const addStep = (col: number, alongside: boolean, kind: StepKind = "do", mate?: string) => {
     if (steps.length >= MAX_STEPS) return setError(`A workflow has up to ${MAX_STEPS} steps.`);
     const before = steps.filter((x) => x.col < col && !isGate(x)).at(-1);
     const gate = kind === "do" ? {} : { kind, ifNot: before ? ("back" as const) : ("stop" as const), ...(before ? { back: before.id } : {}), tries: DEFAULT_TRIES };
-    const s: WorkflowStep = { id: uid(), mate: kind === "check" ? LEAD : "", does: kind === "approve" ? "Is this ready to go on?" : "", owns: [], col: alongside && kind === "do" ? col : col - 0.5, ...gate };
+    const s: WorkflowStep = { id: uid(), mate: kind === "approve" ? "" : (mate ?? (kind === "check" ? LEAD : "")), does: kind === "approve" ? "Is this ready to go on?" : "", owns: [], col: alongside && kind === "do" ? col : col - 0.5, ...gate };
     setD((x) => ({ ...x, steps: packSteps([...x.steps, s]) }));
     setSel(s.id);
   };
@@ -701,6 +788,22 @@ function Builder({
       const cur = packSteps(x.steps);
       return { ...x, steps: packSteps(cur.map((y) => (y.id === sid ? { ...y, col: alongside ? col : col - 0.5 } : y))) };
     });
+
+  /**
+   * Something from the palette, dropped on the canvas or clicked: a step onto a "+" goes there (`gap:n`), onto a step's card runs
+   * alongside it (`col:n`), anywhere else at the end; a trigger takes the place of the one there, an outcome turns on. Each opens its
+   * settings, for what is left to say.
+   */
+  const fromPalette = (it: PalItem, on = "") => {
+    if (owner) return;
+    if (it.kind === "trigger") return (set({ trigger: triggerOf(it.trigger, names, d.room) }), setSel("trigger"));
+    if (it.kind === "outcome") return (it.key !== "then" && set({ outcomes: { ...d.outcomes, [it.key]: true } }), setSel("outcomes"));
+    const [where, n] = on.split(":");
+    const end = columnsOf(steps).length;
+    if (where === "gap") return addStep(Number(n), false, it.step, it.mate);
+    if (where === "col") return it.step === "do" ? addStep(Number(n), true, "do", it.mate) : addStep(Number(n) + 1, false, it.step, it.mate);
+    addStep(end, false, it.step, it.mate);
+  };
 
   const save = async (): Promise<WorkflowView | null> => {
     setTried(true);
@@ -876,6 +979,14 @@ function Builder({
           </p>
         )}
         {live && <LiveLine run={live} steps={steps} />}
+        {theirsWaiting && view && (
+          <p role="status" className="wf-theirs">
+            {names.mate(theirsWaiting)?.name ?? "A crew mate"} changed this workflow.
+            <button type="button" onClick={() => take(view)}>
+              Load its version
+            </button>
+          </p>
+        )}
         {describing && !owner && !live && (
           <div className="wf-draft-float">
             <DraftBox identity={identity} over={d.steps.length > 0} onDraft={useDraft} onClose={() => setDescribing(false)} />
@@ -886,7 +997,31 @@ function Builder({
             <WorkflowAsksFor identity={identity} id={id} onAnswered={onRan} />
           </div>
         )}
-        <Canvas d={d} steps={steps} names={names} others={others} sel={sel} live={live} checks={checks} onPick={setSel} onAdd={addStep} onMove={owner ? undefined : moveTo} onLayout={owner ? undefined : (layout) => set({ layout })} onConnect={owner || live ? undefined : (source, port, target) => setStep(source, port === "otherwise" ? ifNotTo(steps, steps.find((x) => x.id === source)!, target) : { next: target })} />
+        <Canvas
+          d={d}
+          steps={steps}
+          names={names}
+          others={others}
+          sel={sel}
+          live={live}
+          shown={shown}
+          tried={tried}
+          checks={checks}
+          hookUrl={view?.trigger.kind === "webhook" ? view.trigger.url : undefined}
+          hidden={hidden}
+          cursor={cursor}
+          palette={owner ? null : pal}
+          onPalette={() => setPal(!pal)}
+          onDropItem={owner ? undefined : fromPalette}
+          onRun={owner ? undefined : () => void runNow()}
+          running={running || saving}
+          runTitle={fixes.length ? fixes[0]!.text : dirty ? "Saves it, then runs it" : "Run it now"}
+          onPick={setSel}
+          onAdd={addStep}
+          onMove={owner ? undefined : moveTo}
+          onLayout={owner ? undefined : (layout) => set({ layout })}
+          onConnect={owner || live ? undefined : (source, port, target) => setStep(source, port === "otherwise" ? ifNotTo(steps, steps.find((x) => x.id === source)!, target) : { next: target })}
+        />
         {sel && (
           <Inspector
             key={sel}
@@ -1097,7 +1232,7 @@ const stepZoom = (z: number, dir: 1 | -1) => {
   return ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (i < 0 ? ZOOMS.length - 1 : i) + dir))]!;
 };
 
-type AddStep = (col: number, alongside: boolean, kind?: StepKind) => void;
+type AddStep = (col: number, alongside: boolean, kind?: StepKind, mate?: string) => void;
 
 /**
  * Where the cards sit (Arun, 2026-11-03: "be able to drag around the layout of the workflow… everything still being connected,
@@ -1107,15 +1242,16 @@ type AddStep = (col: number, alongside: boolean, kind?: StepKind) => void;
  * The widths are workflows.css's .wf-node and .wf-node-trigger.
  */
 const STEP_W = 248;
-const END_W = 224;
+const END_W = 248;
 const COL_GAP = 96;
-const ROW_GAP = 20;
+/** Room between cards one above another: a card's caps tag sits over its top edge. */
+const ROW_GAP = 36;
 const PAD = 48;
 type Pt = { x: number; y: number };
 type Box = Pt & { id: string; w: number; h: number };
 const avg = (xs: number[]) => xs.reduce((t, x) => t + x, 0) / Math.max(1, xs.length);
 
-function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onMove, onLayout, onConnect }: { d: Draft; steps: WorkflowStep[]; names: Names; others: { id: string; name: string }[]; sel: Sel; live: WorkflowRun | null; checks: WorkflowCheck[]; onPick: (s: Sel) => void; onAdd: AddStep; /** A step's card dropped: onto column `col` (alongside), or into the space before it. */ onMove?: (id: string, col: number, alongside: boolean) => void; /** Cards moved by hand: each one's offset from where its column puts it; {} puts them all back. */ onLayout?: (l: WorkflowLayout) => void; onConnect?: (source: string, port: WorkflowPort, target: string) => void }) {
+function Canvas({ d, steps, names, others, sel, live, shown, tried, checks, hookUrl, hidden, cursor, palette, onPalette, onDropItem, onRun, running, runTitle, onPick, onAdd, onMove, onLayout, onConnect }: { d: Draft; steps: WorkflowStep[]; names: Names; others: { id: string; name: string }[]; sel: Sel; live: WorkflowRun | null; /** The run its cards light up for: the one going, or the one just through. */ shown: WorkflowRun | null; /** Saved or run once: what is missing is said as a fault. */ tried: boolean; checks: WorkflowCheck[]; hookUrl?: string; /** Steps a crew mate just added, not landed yet (Builder `building`). */ hidden: Set<string>; /** That crew mate's pointer: on which card, saying what. */ cursor: { lane: string; on: string; words: string } | null; /** What can be added, open or not; null where nothing can be (someone else's). */ palette: boolean | null; onPalette: () => void; onDropItem?: (it: PalItem, on: string) => void; onRun?: () => void; running?: boolean; runTitle?: string; onPick: (s: Sel) => void; onAdd: AddStep; /** A step's card dropped: onto column `col` (alongside), or into the space before it. */ onMove?: (id: string, col: number, alongside: boolean) => void; /** Cards moved by hand: each one's offset from where its column puts it; {} puts them all back. */ onLayout?: (l: WorkflowLayout) => void; onConnect?: (source: string, port: WorkflowPort, target: string) => void }) {
   const scroll = useRef<HTMLDivElement>(null);
   const flow = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ w: 1000, h: 600, fw: 900, fh: 400 });
@@ -1142,6 +1278,12 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
   const anchor = useRef<{ id: string; left: number; top: number } | null>(null);
   /** The column under the pointer: its Alongside shows. */
   const [hot, setHot] = useState(-1);
+  /** What a palette item dragged over the canvas would land on. */
+  const palOn = useRef<Element | null>(null);
+  /** The view gliding to a card (the one running, or the one a crew mate is adding), rather than jumping. */
+  const [gliding, setGliding] = useState(false);
+  /** When each card first showed, and its turn in the rise (`rise`). */
+  const born = useRef(new Map<string, { at: number; d: number }>());
   const cols = columnsOf(steps);
   // Fix steps: under the check that sends them work, not a column of the line (design A).
   const fix = fixSteps(steps);
@@ -1152,7 +1294,7 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
   const stackedNow = useRef(stacked);
   stackedNow.current = stacked;
   const flagged = new Set(checks.filter((c) => c.level === "fix").map((c) => c.on));
-  const runStep = (id: string) => live?.steps.find((s) => s.step === id) ?? null;
+  const runStep = (id: string) => shown?.steps.find((s) => s.step === id) ?? null;
   const full = steps.length >= MAX_STEPS;
 
   // The columns as drawn: the trigger, the steps', then what happens after; each laid out in its place, centred on one line.
@@ -1223,7 +1365,7 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
   const routed = (c: typeof connections[number]) => ((c.explicit && !plainNext(c)) || c.port === "otherwise" || fix.has(c.source));
   const working = (id: string) => ((s) => s?.status === "claimed" || s?.status === "review")(runStep(id));
   const finished = (id: string) => runStep(id)?.status === "done";
-  const loops = connections.filter(c => routed(c) && byId.has(c.target)).map((c, i) => {
+  const loops = connections.filter(c => routed(c) && byId.has(c.target) && !hidden.has(c.source) && !hidden.has(c.target)).map((c, i) => {
     const A = byId.get(c.source)!;
     const B = byId.get(c.target)!;
     const gate = steps.find(s => s.id === c.source)!;
@@ -1262,6 +1404,8 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
       x: down ? (x1 + x2) / 2 : up ? (sx + x2) / 2 : (x1 + xe) / 2, y: down ? (A.y + A.h + B.y) / 2 : up ? ya : low, low: down || up ? A.y + A.h : low, label,
       text,
       live: !!live && finished(c.source) && working(c.target),
+      // The answer it didn't give, once it has given one: faded, as a skipped path is.
+      skip: ((r) => !!r?.verdict && r.verdict.pass === (c.port === "otherwise"))(runStep(c.source)),
     };
   });
   frame.b = Math.max(frame.b, ...loops.map(l => l.low + 14));
@@ -1272,22 +1416,37 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
   if (!held) frozen.current = live0;
   const { fw, fh, ox, oy } = held ? frozen.current : live0;
 
-  // Default next-column wires retain the upstream bends and selection/working states.
-  const wires = connections.filter(c => !routed(c) && byId.has(c.target)).map(c => {
-    const A = byId.get(c.source)!, B = byId.get(c.target)!;
-    const x1 = A.x + A.w, y1 = A.y + A.h / 2, x2 = B.x, y2 = B.y + B.h / 2;
-    const k = Math.max(44, Math.abs(x2 - x1) / 2, x2 < x1 + 24 ? 96 : 0);
-    return { d: `M${x1},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2},${y2}`, live: !!live && (c.source === "trigger" || finished(c.source)) && working(c.target), on: !!sel && (sel === c.source || sel === c.target) };
-  });
   // The "+" between two columns, on the wires between them: a step there, or a card dropped there taking a column of its own.
-  // Between the columns of the line only: a fix step's column has none (a step added there goes before it).
+  // Between the columns of the line only: a fix step's column has none (a step added there goes before it). Where either side has
+  // steps side by side, the wires fork and join there, at the "+" (affectUI's Workflow Builder), rather than every card to every card.
   const drawn = lanes.map((lane, i) => ({ lane, i })).filter((x) => !fixLane(x.lane));
   const gaps = drawn.slice(0, -1).map(({ lane }, k) => {
     const next = drawn[k + 1]!;
     const A = lane.map((n) => byId.get(n.id)!);
     const B = next.lane.map((n) => byId.get(n.id)!);
-    return { at: next.i - 1, x: (avg(A.map((b) => b.x + b.w)) + avg(B.map((b) => b.x))) / 2, y: (avg(A.map((b) => b.y + b.h / 2)) + avg(B.map((b) => b.y + b.h / 2))) / 2 };
+    return { at: next.i - 1, k, fork: lane.length > 1 || next.lane.length > 1, end: k === drawn.length - 2, x: (avg(A.map((b) => b.x + b.w)) + avg(B.map((b) => b.x))) / 2, y: (avg(A.map((b) => b.y + b.h / 2)) + avg(B.map((b) => b.y + b.h / 2))) / 2 };
   });
+  const gapOf = new Map(gaps.map((g) => [g.k, g]));
+  const curve = (x1: number, y1: number, x2: number, y2: number, min = 44) => {
+    const k = Math.max(min, Math.abs(x2 - x1) / 2, x2 < x1 + 24 ? 96 : 0);
+    return `M${x1},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2},${y2}`;
+  };
+  // How each card stands in the run shown, for its wires: lit into the one working, done behind, faded into one skipped.
+  const stOf = (id: string): BoardStatus | null => (id === "trigger" ? (shown ? "done" : null) : id === "outcomes" ? (shown?.status === "done" ? "done" : null) : (runStep(id)?.status ?? null));
+  const wireState = (a: BoardStatus | null, b: BoardStatus | null) => (b === "cancelled" ? "skip" : a === "done" && (b === "claimed" || b === "review") ? "live" : a === "done" && (b === "done" || b === "blocked") ? "done" : "");
+  const wires: { key: string; d: string; state: string; on: boolean; tgt: string }[] = [];
+  const halves = new Set<string>();
+  for (const c of connections) {
+    if (routed(c) || !byId.has(c.target) || hidden.has(c.target) || hidden.has(c.source)) continue;
+    const A = byId.get(c.source)!;
+    const B = byId.get(c.target)!;
+    const kA = laneAt.get(c.source);
+    const g = kA !== undefined && laneAt.get(c.target) === kA + 1 ? gapOf.get(kA) : undefined;
+    if (g?.fork) {
+      if (!halves.has(`a${c.source}`)) halves.add(`a${c.source}`), wires.push({ key: `${c.source}>g${g.k}`, d: curve(A.x + A.w, A.y + A.h / 2, g.x, g.y, 18), state: stOf(c.source) === "done" ? "done" : "", on: sel === c.source, tgt: c.source });
+      if (!halves.has(`b${c.target}`)) halves.add(`b${c.target}`), wires.push({ key: `g${g.k}>${c.target}`, d: curve(g.x, g.y, B.x, B.y + B.h / 2, 18), state: wireState(stOf(c.source), stOf(c.target)), on: sel === c.target, tgt: c.target });
+    } else wires.push({ key: `${c.source}>${c.target}`, d: curve(A.x + A.w, A.y + A.h / 2, B.x, B.y + B.h / 2), state: wireState(stOf(c.source), stOf(c.target)), on: !!sel && (sel === c.source || sel === c.target), tgt: c.target });
+  }
   // Alongside, under a column's lowest card, for the column under the pointer or with a card open.
   const besides = cols.flatMap((col, i) => {
     if (col.length === 1 && (isGate(col[0]!) || !!col[0]!.next || fix.has(col[0]!.id))) return [];
@@ -1297,9 +1456,11 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
 
   // Never below 60% by itself, where a card's words can still be read: a wider one is panned across, or zoomed out. Fitted to
   // the columns as laid out, not to where cards were dragged, so moving one doesn't zoom the rest.
-  const fit = stacked ? 1 : Math.max(0.6, Math.min(1, (view.w - 48) / (autoW + PAD * 2)));
+  // What can be added sits over the canvas's left: the drawing is centred in what is left of it.
+  const padL = palette && !stacked && view.w > 760 ? 252 : 0;
+  const fit = stacked ? 1 : Math.max(0.6, Math.min(1, (view.w - padL - 48) / (autoW + PAD * 2)));
   const zoom = +(userZoom * fit).toFixed(3);
-  const fitAll = () => (setZoom(fitAllZoom(view.w, autoW + PAD * 2, fit)), setShift({ x: 0, y: 0 }));
+  const fitAll = () => (setZoom(fitAllZoom(view.w - padL, autoW + PAD * 2, fit)), setShift({ x: 0, y: 0 }));
   const moved = Object.keys(saved).length > 0;
   /** Every card's offset as drawn now: written whole the first time one is moved, so the others stay where they are. */
   const whole = (): WorkflowLayout => Object.fromEntries(ids.map((id) => [id, { x: Math.round(offs[id]!.x), y: Math.round(offs[id]!.y) }]));
@@ -1372,6 +1533,32 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
     return () => clearTimeout(t);
   }, [sel, stacked]);
 
+  /**
+   * The view follows the work (affectUI's: it glides, never zooms): to the step a run is on as it moves on, and to the card a crew
+   * mate is adding or changing. Only when that card is out of sight, or near an edge.
+   */
+  const runningId = shown && underWay(shown) ? shown.steps.find((x) => x.status === "claimed" || x.status === "review")?.step : undefined;
+  const followId = cursor?.on ?? runningId;
+  useEffect(() => {
+    if (!followId || stacked) return;
+    const t = window.setTimeout(() => {
+      const el = scroll.current;
+      const card = flow.current?.querySelector<HTMLElement>(`[data-wf-node="${followId}"]`);
+      if (!el || !card) return;
+      const box = el.getBoundingClientRect();
+      const r = card.getBoundingClientRect();
+      const left = box.left + padL + 40;
+      const right = box.right - (sel && box.width > 700 ? 372 : 40);
+      const dx = r.right > right ? right - r.right - 40 : r.left < left ? left - r.left + 40 : 0;
+      const dy = r.bottom > box.bottom - 90 ? box.bottom - 90 - r.bottom : r.top < box.top + 70 ? box.top + 70 - r.top : 0;
+      if (!dx && !dy) return;
+      setGliding(true);
+      setShift((s) => ({ x: s.x + dx, y: s.y + dy }));
+      window.setTimeout(() => setGliding(false), 650);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [followId, stacked]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const connect = (source: string, port: WorkflowPort, target: string) => {
     // Never to itself: a check whose Fails was dropped on its own card sent its work back to itself (2026-11-04 end-to-end check).
     // Said, for a moment, rather than nothing happening (2026-11-04 retest).
@@ -1432,10 +1619,44 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
     const n = steps.findIndex((y) => y.id === t);
     return n >= 0 && n < steps.indexOf(x) ? `Back to ${titleOf(t)}` : titleOf(t);
   };
+  /**
+   * Each card rises in as it first shows, one after another in reading order (on opening, and as a crew mate's steps land), its
+   * wires drawing themselves in behind it (affectUI's motion). Kept per card, so a card drawn again doesn't rise again.
+   */
+  const t0 = performance.now();
+  let order = 0;
+  const rise = (id: string): number | undefined => {
+    let b = born.current.get(id);
+    if (!b) born.current.set(id, (b = { at: t0, d: Math.min(order++, 10) * 80 }));
+    return t0 - b.at < 1200 + b.d ? b.d : undefined;
+  };
+  // Every card's turn, taken in reading order before anything is drawn (the wires are drawn first, under the cards).
+  const riseOf = new Map(ids.filter((id) => !hidden.has(id)).map((id) => [id, rise(id)] as const));
+  const tagOf = (id: string): { kind: NodeKind; n?: number } => {
+    if (id === "trigger" || id === "outcomes") return { kind: id };
+    const x = steps.find((t) => t.id === id);
+    return { kind: !x ? "agent" : fix.has(id) ? "fix" : x.kind === "check" ? "check" : x.kind === "approve" ? "ok" : "agent", ...(x ? { n: steps.indexOf(x) + 1 } : {}) };
+  };
+  /** A card's status: how it stands in the run shown, else what its ready check says of it, else Ready. */
+  const pillFor = (id: string): PillSay => {
+    if (shown) {
+      if (id === "trigger") return { tone: "pass", text: "Passed" };
+      if (id === "outcomes") return shown.status === "done" ? { tone: "pass", text: "Passed" } : underWay(shown) ? { tone: "wait", text: "Not run yet" } : { tone: "skip", text: "Skipped" };
+      return runPill(runStep(id), false);
+    }
+    // Its name is the workflow's, said in the ready chip: not a fault of the trigger's card.
+    const mine = checks.filter((c) => c.on === id && !/^Name it/.test(c.text));
+    const bad = mine.filter((c) => c.level === "fix");
+    if (bad.length) return { tone: tried ? "bad" : "todo", text: bad.length > 1 ? `${bad.length} to fix` : "Not set up", title: bad.map((c) => c.text).join("\n") };
+    if (mine.length) return { tone: "warn", text: "Check", title: mine.map((c) => c.text).join("\n") };
+    return { tone: "ready", text: "Ready" };
+  };
   const node = (id: string, children: ReactNode, lane = -1) => {
+    if (hidden.has(id)) return null;
     const b = byId.get(id);
     const s = steps.find((x) => x.id === id);
     const col = s ? cols.findIndex((c) => c.includes(s)) : -1;
+    const r = s ? runStep(id) : null;
     return (
       <NodeCard
         key={id}
@@ -1444,6 +1665,10 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
         flagged={flagged}
         onPick={onPick}
         runStep={runStep}
+        tag={tagOf(id)}
+        rise={riseOf.get(id)}
+        lit={!!r && (r.status === "claimed" || r.status === "review") && r.kind !== "approve"}
+        foot={!shown ? null : <RunFoot r={id === "trigger" ? { status: "done" } : id === "outcomes" ? (shown.status === "done" ? { status: "done" } : null) : r} timed={!!s} />}
         held={held?.id === id}
         style={stacked || !b ? undefined : { left: b.x + ox, top: b.y + oy }}
         drop={!stacked && s && !(cols[col]!.length === 1 && (isGate(s) || !!s.next || fix.has(s.id))) ? `col:${col}` : undefined}
@@ -1454,7 +1679,7 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
         {onConnect && id !== "trigger" && (
           <button type="button" className="wf-input-port" aria-label={`Connect to ${s ? stepTitle(s, steps.indexOf(s) + 1) : "Finish"}`} disabled={!connecting}
             onClick={e => { e.stopPropagation(); if (connecting) connect(connecting.source, connecting.port, id); }}>
-            ●
+            <span className="sr-only">Its input</span>
           </button>
         )}
         {s && isGate(s) && (
@@ -1485,23 +1710,52 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
         )}
         {onConnect && s && !isGate(s) && (
           <div className="wf-output-ports">
-            <button type="button" aria-pressed={connecting?.source === id && connecting.port === "next"} aria-label={`Connect Next from ${stepTitle(s, 1)}`} {...portProps(id, "next")}>
-              Next ●
+            <button type="button" aria-pressed={connecting?.source === id && connecting.port === "next"} aria-label={`Connect Next from ${stepTitle(s, 1)}`} title="Drag onto a step to send the work there next" {...portProps(id, "next")}>
+              <span className="sr-only">Next</span>
             </button>
           </div>
         )}
       </NodeCard>
     );
   };
-  const body = (s: WorkflowStep) => (isGate(s) ? <GateBody s={s} n={steps.indexOf(s) + 1} steps={steps} names={names} room={d.room} run={runStep(s.id)} /> : <StepBody s={s} n={steps.indexOf(s) + 1} names={names} room={d.room} at={runStep(s.id)?.status ?? null} asked={runStep(s.id)?.asked ?? null} again={runStep(s.id)?.again ?? 0} />);
+  const body = (s: WorkflowStep) => (isGate(s) ? <GateBody s={s} n={steps.indexOf(s) + 1} steps={steps} names={names} room={d.room} run={runStep(s.id)} pill={pillFor(s.id)} /> : <StepBody s={s} n={steps.indexOf(s) + 1} names={names} room={d.room} at={runStep(s.id)?.status ?? null} asked={runStep(s.id)?.asked ?? null} again={runStep(s.id)?.again ?? 0} pill={pillFor(s.id)} />);
   const gapLabel = (i: number) => (i === 0 ? (steps.length ? "Add before the first step" : "Add the first step") : lanes.slice(i + 1, -1).every(fixLane) ? "Add after the last step" : `Add after step ${steps.indexOf(cols[i - 1]!.at(-1)!) + 1}`);
   return (
-    <div className={cn("wf-canvas", stacked && "stacked")} onKeyDown={e => { if (e.key === "Escape") { connectionDrag.current = null; setConnecting(null); } }}>
+    <div
+      className={cn("wf-canvas", stacked && "stacked")}
+      // The dotted ground pans and zooms with the drawing, its dots keeping their size (affectUI's).
+      style={stacked ? undefined : { backgroundSize: `${16 * zoom}px ${16 * zoom}px`, backgroundPosition: `${shift.x + padL + Math.max(24, (view.w - padL - fw * zoom) / 2)}px ${shift.y + Math.max(24, (view.h - fh * zoom) / 2 - 10)}px` }}
+      onKeyDown={e => { if (e.key === "Escape") { connectionDrag.current = null; setConnecting(null); } }}>
       {connecting && <div className="wf-connect-note" role="status">Choose an input dot to connect this path. <button type="button" onClick={() => { connectionDrag.current = null; setConnecting(null); }}>Cancel</button></div>}
       {!connecting && refused && <div className="wf-connect-note" role="status">{refused}</div>}
       <div
-        className={cn("wf-scroll", panning && "panning", held && "dragging-card")}
+        className={cn("wf-scroll", panning && "panning", held && "dragging-card", gliding && "gliding")}
         ref={scroll}
+        // Something from the palette dragged over the canvas: what it would land on marked, and where it lands when let go.
+        onDragOver={(e) => {
+          if (!onDropItem || !isPalDrag(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          const under = (e.target as HTMLElement).closest("[data-wf-drop]");
+          if (under !== palOn.current) {
+            palOn.current?.classList.remove("drop-on");
+            under?.classList.add("drop-on");
+            palOn.current = under;
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+          palOn.current?.classList.remove("drop-on");
+          palOn.current = null;
+        }}
+        onDrop={(e) => {
+          const it = onDropItem && palOf(e);
+          palOn.current?.classList.remove("drop-on");
+          palOn.current = null;
+          if (!it) return;
+          e.preventDefault();
+          onDropItem(it, (e.target as HTMLElement).closest("[data-wf-drop]")?.getAttribute("data-wf-drop") ?? "");
+        }}
         onPointerDown={(e) => {
           const t = e.target as HTMLElement;
           if (e.button !== 0 || stacked || t.closest("button, input, textarea, [data-wf-connection]")) return;
@@ -1584,18 +1838,18 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
         <div className="wf-stage" style={stacked ? undefined : { width: Math.max(view.fw * zoom + 48, view.w), height: Math.max(view.fh * zoom + 96, view.h) }}>
           {stacked ? (
             <div ref={flow} className="wf-flow">
-              <div className="wf-col wf-col-end">{node("trigger", <TriggerBody d={d} names={names} />)}</div>
-              <Gap at={0} label={gapLabel(0)} onAdd={(kind) => onAdd(0, false, kind)} stacked first={!steps.length} />
+              <div className="wf-col wf-col-end">{node("trigger", <TriggerBody d={d} names={names} pill={pillFor("trigger")} hookUrl={hookUrl} />)}</div>
+              <Gap at={0} label={gapLabel(0)} mates={names.pickable} onAdd={(kind, mate) => onAdd(0, false, kind, mate)} stacked first={!steps.length} />
               {cols.map((col, i) => (
-                <ColumnAndGap key={col.map((s) => s.id).join()} i={i} last={i === cols.length - 1} col={col} steps={steps} node={(id, c) => node(id, c)} stacked onAdd={onAdd} full={full} names={names} room={d.room} runStep={runStep} />
+                <ColumnAndGap key={col.map((s) => s.id).join()} i={i} last={i === cols.length - 1} col={col} steps={steps} node={(id, c) => node(id, c)} body={body} stacked onAdd={onAdd} full={full} mates={names.pickable} />
               ))}
-              <div className="wf-col wf-col-end">{node("outcomes", <OutcomesBody d={d} others={others} />)}</div>
+              <div className="wf-col wf-col-end">{node("outcomes", <OutcomesBody d={d} others={others} pill={pillFor("outcomes")} />)}</div>
             </div>
           ) : (
             <div
               ref={flow}
               className="wf-flow free"
-              style={{ width: fw, height: fh, transform: `translate(${shift.x + Math.max(24, (view.w - fw * zoom) / 2)}px, ${shift.y + Math.max(24, (view.h - fh * zoom) / 2 - 10)}px) scale(${zoom})` }}
+              style={{ width: fw, height: fh, transform: `translate(${shift.x + padL + Math.max(24, (view.w - padL - fw * zoom) / 2)}px, ${shift.y + Math.max(24, (view.h - fh * zoom) / 2 - 10)}px) scale(${zoom})` }}
             >
               <svg className="wf-wires" aria-hidden="true">
                 <defs>
@@ -1604,28 +1858,39 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
                   </marker>
                 </defs>
                 <g transform={`translate(${ox} ${oy})`}>
-                  {wires.map((w, i) => (
-                    <path key={i} d={w.d} className={cn(w.live && "live", w.on && "on")} />
+                  {wires.map((w) => {
+                    const delay = riseOf.get(w.tgt);
+                    const drawing = delay !== undefined;
+                    return (
+                      <g key={w.key}>
+                        <path d={w.d} pathLength={1} className={cn("wf-wire", w.state, w.on && "on", drawing && "drawing")} style={drawing ? ({ "--d": `${delay + 120}ms` } as CSSProperties) : undefined} />
+                        {/* A light running down the line into the step being worked on. */}
+                        {w.state === "live" && <path d={w.d} pathLength={100} className="wf-light" />}
+                      </g>
+                    );
+                  })}
+                  {gaps.filter((g) => g.fork).map((g) => (
+                    <circle key={g.k} cx={g.x} cy={g.y} r={3.5} className="wf-junction" />
                   ))}
                   {loops.map(l => (
                     <g key={l.id} data-wf-connection={l.source} onClick={() => onConnect && onPick(l.source)}>
                       {onConnect && <path d={l.d} className="wf-wire-hit" />}
-                      <path d={l.d} className={cn("back", l.live && "live", sel === l.source && "on")} markerEnd="url(#wf-back-head)" />
+                      <path d={l.d} className={cn("back", l.live && "live", l.skip && "skip", sel === l.source && "on")} markerEnd="url(#wf-back-head)" />
                     </g>
                   ))}
                 </g>
               </svg>
               {loops.map(l => (
-                <button key={l.id} type="button" className="wf-loop" data-wf-connection={l.source} style={{ left: l.x + ox, top: l.y + oy }}
+                <button key={l.id} type="button" className={cn("wf-loop", l.skip && "skip")} data-wf-connection={l.source} style={{ left: l.x + ox, top: l.y + oy }}
                   disabled={!onConnect} aria-label={`Edit ${l.label} connection from step ${steps.findIndex(s => s.id === l.source) + 1}`} onClick={() => onConnect && onPick(l.source)}>
                   <RotateCcwIcon className="size-3" aria-hidden="true" />{l.text}
                 </button>
               ))}
-              {node("trigger", <TriggerBody d={d} names={names} />)}
+              {node("trigger", <TriggerBody d={d} names={names} pill={pillFor("trigger")} hookUrl={hookUrl} />)}
               {cols.map((col, i) => col.map((s) => node(s.id, body(s), i + 1)))}
-              {node("outcomes", <OutcomesBody d={d} others={others} />)}
+              {node("outcomes", <OutcomesBody d={d} others={others} pill={pillFor("outcomes")} />)}
               {gaps.map((g) => (
-                <Gap key={g.at} at={g.at} label={gapLabel(g.at)} onAdd={(kind) => onAdd(g.at, false, kind)} stacked={false} disabled={full} first={!steps.length} style={{ left: g.x + ox, top: g.y + oy }} />
+                <Gap key={g.at} at={g.at} label={gapLabel(g.at)} mates={names.pickable} onAdd={(kind, mate) => onAdd(g.at, false, kind, mate)} stacked={false} disabled={full} first={!steps.length} end={g.end && !live} hide={!!live} style={{ left: g.x + ox, top: g.y + oy }} />
               ))}
               {besides.map((b) => (
                 <button
@@ -1641,131 +1906,73 @@ function Canvas({ d, steps, names, others, sel, live, checks, onPick, onAdd, onM
                   <PlusIcon className="size-3.5" /> Alongside
                 </button>
               ))}
+              {/* The crew mate building it: its pointer on the card it is adding or changing (work-kit.tsx MateCursor). */}
+              {cursor && ((c) => c && <MateCursor lane={cursor.lane} at={{ x: c.x + ox + c.w - 44, y: c.y + oy + c.h - 30, h: 16 }} live words={cursor.words} />)(byId.get(cursor.on))}
             </div>
           )}
         </div>
       </div>
-      {!stacked && (
-        <div className="wf-zoom" role="group" aria-label="Zoom">
-          <Tip label="Zoom out" keys="⌘ scroll" side="top">
-            <Button variant="ghost" size="icon-sm" aria-label="Zoom out" className="text-[var(--ink-2)]" onClick={() => setZoom((z) => stepZoom(z, -1))}>
-              <MinusIcon />
-            </Button>
-          </Tip>
-          <Tip label="Fit it in view" side="top">
-            <Button variant="ghost" size="sm" className="h-8 min-w-14 px-2 text-[13px] font-medium text-[var(--ink)] tabular-nums" onClick={fitAll}>
-              {Math.round(zoom * 100)}%
-            </Button>
-          </Tip>
-          <Tip label="Zoom in" keys="⌘ scroll" side="top">
-            <Button variant="ghost" size="icon-sm" aria-label="Zoom in" className="text-[var(--ink-2)]" onClick={() => setZoom((z) => stepZoom(z, 1))}>
-              <PlusIcon />
-            </Button>
-          </Tip>
-          <span className="wf-zoom-sep" aria-hidden="true" />
-          <Tip label="Fit it in view" side="top">
-            <Button variant="ghost" size="icon-sm" aria-label="Fit it in view" className="text-[var(--ink-2)]" onClick={fitAll}>
-              <ScanIcon />
-            </Button>
-          </Tip>
-          {/* Cards moved by hand, put back in their columns. */}
-          {moved && onLayout && !live && (
-            <>
-              <span className="wf-zoom-sep" aria-hidden="true" />
-              <Tip label="Put every card back in its column" side="top">
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2.5 text-[13px] font-medium text-[var(--ink)]" onClick={tidy}>
-                  <LayoutGridIcon className="size-3.5" /> Tidy up
-                </Button>
-              </Tip>
-            </>
-          )}
-        </div>
-      )}
+      {palette && !stacked && <Palette mates={names.pickable} trigger={d.trigger.kind} outcomes={d.outcomes} full={full} onPick={(it) => onDropItem?.(it, "")} onClose={onPalette} />}
+      {!stacked && <CanvasToolbar palette={palette} onPalette={onPalette} zoom={zoom} onZoom={(dir) => setZoom((z) => stepZoom(z, dir))} onFit={fitAll} onTidy={moved && onLayout && !live ? tidy : undefined} onRun={onRun} running={running || !!live} runTitle={live ? "It's running" : runTitle} />}
     </div>
   );
 }
 
-function ColumnAndGap({ i, last, col, steps, node, stacked, onAdd, full, names, room, runStep }: { i: number; last: boolean; col: WorkflowStep[]; steps: WorkflowStep[]; node: (id: string, children: ReactNode) => ReactNode; stacked: boolean; onAdd: AddStep; full: boolean; names: Names; room: string; runStep: RunStepOf }) {
+function ColumnAndGap({ i, last, col, steps, node, body, stacked, onAdd, full, mates }: { i: number; last: boolean; col: WorkflowStep[]; steps: WorkflowStep[]; node: (id: string, children: ReactNode) => ReactNode; body: (s: WorkflowStep) => ReactNode; stacked: boolean; onAdd: AddStep; full: boolean; mates: TeammateView[] }) {
   const gate = col.length === 1 && (isGate(col[0]!) || !!col[0]!.next);
   return (
     <>
       <div className={cn("wf-col", col.length > 1 && "side-by-side")} data-wf-drop={gate ? undefined : `col:${i}`} role="group" aria-label={col.length > 1 ? `Steps ${steps.indexOf(col[0]!) + 1} to ${steps.indexOf(col.at(-1)!) + 1}, side by side` : `Step ${steps.indexOf(col[0]!) + 1}`}>
         {stacked && col.length > 1 && <span className="wf-col-label">Side by side</span>}
-        {col.map((s) => node(s.id, isGate(s) ? <GateBody s={s} n={steps.indexOf(s) + 1} steps={steps} names={names} room={room} run={runStep(s.id)} /> : <StepBody s={s} n={steps.indexOf(s) + 1} names={names} room={room} at={runStep(s.id)?.status ?? null} asked={runStep(s.id)?.asked ?? null} again={runStep(s.id)?.again ?? 0} />))}
+        {col.map((s) => node(s.id, body(s)))}
         {!gate && (
           <button type="button" className="wf-alongside" disabled={full} onClick={() => onAdd(i, true)}>
             <PlusIcon className="size-3.5" /> {stacked ? "Add a step alongside" : "Alongside"}
           </button>
         )}
       </div>
-      <Gap at={i + 1} label={last ? "Add after the last step" : `Add after step ${steps.indexOf(col.at(-1)!) + 1}`} onAdd={(kind) => onAdd(i + 1, false, kind)} stacked={stacked} disabled={full} />
+      <Gap at={i + 1} label={last ? "Add after the last step" : `Add after step ${steps.indexOf(col.at(-1)!) + 1}`} mates={mates} onAdd={(kind, mate) => onAdd(i + 1, false, kind, mate)} stacked={stacked} disabled={full} end={last} />
     </>
   );
 }
 
-const ADD_KINDS: { kind: StepKind; icon: LucideIcon; name: string; says: string }[] = [
-  { kind: "do", icon: UsersIcon, name: "A step", says: "A teammate does part of the work." },
-  { kind: "check", icon: ShieldCheckIcon, name: "A check", says: "A teammate checks the work. Not passed, it goes back or the run stops." },
-  { kind: "approve", icon: HandIcon, name: "Your OK", says: "The run waits for you to OK it, or send it back." },
-];
-
-/** The space between two columns, with its "+": a step, a check or your OK, in a column of its own there. */
-function Gap({ at, label, onAdd, stacked, disabled, first, style }: { /** Where a card dropped here goes: a column of its own before column `at`. */ at: number; label: string; onAdd: (kind?: StepKind) => void; stacked: boolean; disabled?: boolean; /** No steps yet: the "+" says what it does. */ first?: boolean; /** On the free canvas: its middle, there. */ style?: CSSProperties }) {
-  const [open, setOpen] = useState(false);
+/** The space between two columns, with its "+": a step, a check, your OK, or a crew mate's step, in a column of its own there. */
+function Gap({ at, label, mates, onAdd, stacked, disabled, first, end, hide, style }: { /** Where a card dropped here goes: a column of its own before column `at`. */ at: number; label: string; mates: TeammateView[]; onAdd: (kind: StepKind, mate?: string) => void; stacked: boolean; disabled?: boolean; /** No steps yet: the "+" says what it does. */ first?: boolean; /** The "+" at the end of the line. */ end?: boolean; /** A run going: no adding, the line's junction shows instead. */ hide?: boolean; /** On the free canvas: its middle, there. */ style?: CSSProperties }) {
   if (first)
     return (
-      <div className={cn("wf-gap first", style && "free")} style={style}>
+      <div className={cn("wf-gap first", style && "free")} data-wf-drop={`gap:${at}`} style={style}>
         <button type="button" className="wf-first" onClick={() => onAdd("do")}>
           <PlusIcon className="size-4" /> Add the first step
         </button>
       </div>
     );
   return (
-    <div className={cn("wf-gap", style && "free")} data-wf-drop={`gap:${at}`} style={style}>
-      <Popover open={open} onOpenChange={setOpen}>
-        <Tip label={label} side={stacked ? "right" : "top"}>
-          <PopoverTrigger asChild>
-            <button type="button" className="wf-plus" aria-label={label} disabled={disabled}>
-              <PlusIcon className="size-3.5" />
-            </button>
-          </PopoverTrigger>
-        </Tip>
-        <PopoverContent side={stacked ? "right" : "bottom"} className="w-[280px] p-1.5">
-          <ul className="m-0 flex list-none flex-col p-0" role="list">
-            {ADD_KINDS.map((k) => (
-              <li key={k.kind}>
-                <button type="button" className="wf-add-kind" onClick={() => (setOpen(false), onAdd(k.kind))}>
-                  <span className="wf-add-icon">
-                    <k.icon className="size-3.5" />
-                  </span>
-                  <span className="wf-add-text">
-                    <span className="wf-add-name">{k.name}</span>
-                    <span className="wf-add-says">{k.says}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </PopoverContent>
-      </Popover>
+    <div className={cn("wf-gap", style && "free", hide && "hide")} data-wf-drop={`gap:${at}`} style={style}>
+      <PlusMenu label={label} mates={mates} onAdd={onAdd} full={!!disabled} end={end} />
     </div>
   );
 }
 
 /** A card on the canvas: focusable, pressed or Enter to open its settings. */
-type RunStepOf = (id: string) => Pick<WorkflowRunStep, "status" | "asked" | "verdict" | "again" | "kind"> | null;
+type RunStepOf = (id: string) => Pick<WorkflowRunStep, "status" | "asked" | "verdict" | "again" | "kind" | "since" | "took"> | null;
 
-function NodeCard({ id, children, sel, flagged, onPick, runStep, held, style, drop, onEnter, onLeave }: { id: string; children: ReactNode; sel: Sel; flagged: Set<string>; onPick: (s: Sel) => void; runStep: RunStepOf; /** Being dragged. */ held?: boolean; /** Where it sits on the free canvas. */ style?: CSSProperties; /** What a card dropped on it does: `col:n`, alongside it. */ drop?: string; onEnter?: () => void; onLeave?: () => void }) {
+/**
+ * A card on the canvas, as affectUI's Workflow Builder draws a node: its kind in a small caps tag over its top edge, its head (a
+ * face or a tile, a name, a line, its status pill), its key detail in an inset strip, and under it, while a run is shown, its bar and
+ * time. The step being worked on has a soft floor of light rising from where its line comes in.
+ */
+function NodeCard({ id, children, sel, flagged, onPick, runStep, tag, rise, lit, foot, held, style, drop, onEnter, onLeave }: { id: string; children: ReactNode; sel: Sel; flagged: Set<string>; onPick: (s: Sel) => void; runStep: RunStepOf; tag: { kind: NodeKind; n?: number }; /** Rising in now, after this many ms. */ rise?: number; /** Being worked on: the floor of light. */ lit?: boolean; foot?: ReactNode; /** Being dragged. */ held?: boolean; /** Where it sits on the free canvas. */ style?: CSSProperties; /** What a card dropped on it does: `col:n`, alongside it. */ drop?: string; onEnter?: () => void; onLeave?: () => void }) {
   const kind = id === "trigger" || id === "outcomes" ? id : "step";
   const run = kind === "step" ? runStep(id) : null;
   const open = () => onPick(sel === id ? null : id);
   return (
     <div
-      className={cn("wf-node", `wf-node-${kind}`, sel === id && "sel", flagged.has(id) && "flag", held && "held")}
+      className={cn("wf-node", `wf-node-${kind}`, sel === id && "sel", flagged.has(id) && "flag", held && "held", rise !== undefined && "rising")}
       data-wf-node={id}
       data-wf-drop={drop}
       data-run={run?.status}
-      style={style}
+      data-k={tag.kind}
+      style={rise !== undefined ? ({ ...style, "--d": `${rise}ms` } as CSSProperties) : style}
       tabIndex={0}
       role="button"
       aria-pressed={sel === id}
@@ -1780,164 +1987,189 @@ function NodeCard({ id, children, sel, flagged, onPick, runStep, held, style, dr
         }
       }}
     >
+      <NodeTag kind={tag.kind} n={tag.n} />
+      {lit && <span className="wf-floor" aria-hidden="true" />}
       <div className="wf-node-in">{children}</div>
-      {/* Not under a step being done: its face's ring and "On this step" say it, so no second "Working" (DIRECTION.md §9.4). */}
-      {run && (run.status !== "claimed" || run.kind === "approve") && (
-        <span className="wf-node-run">
-          {/* A check that didn't pass says so in its mark too: it read "✓ Didn't pass" (2026-11-04 end-to-end check). */}
-          {run.kind === "check" && run.status === "done" && run.verdict && !run.verdict.pass ? <XIcon className="size-3.5 shrink-0 text-[var(--red)]" aria-hidden="true" /> : <TaskMark state={run.kind === "approve" && run.status === "claimed" ? "review" : stepMark(run.status)} />}
-          {run.kind === "approve" ? (run.status === "claimed" ? "Waiting for you" : run.status === "done" ? "You OK'd it" : run.status === "cancelled" ? "You said no" : STEP_WORD[run.status]) : run.kind === "check" && run.status === "done" && run.verdict ? (run.verdict.pass ? "Passed" : `Didn't pass${run.verdict.why ? `: ${run.verdict.why}` : ""}`) : STEP_WORD[run.status]}
-        </span>
-      )}
+      {foot}
     </div>
   );
 }
 
-function TriggerBody({ d, names }: { d: Draft; names: Names }) {
+/** A card's head: its face or tile, its name and a line under it, and its status pill (swapped in with a pop as it changes). */
+function Head({ tile, title, sub, pill }: { tile: ReactNode; title: ReactNode; sub: ReactNode; pill: PillSay }) {
+  return (
+    <div className="wf-node-top">
+      {tile}
+      <span className="wf-who-text">
+        <span className="wf-who-name">{title}</span>
+        {sub}
+      </span>
+      <Pill key={`${pill.tone}:${pill.text}`} {...pill} />
+    </div>
+  );
+}
+
+const firstLine = (t: string) => t.trim().split("\n")[0]!.trim();
+
+/** The trigger's key detail, as its strip says it: the schedule and its zone, the webhook's path, whose work starts it. */
+function triggerStrip(d: Draft, names: Names, hookUrl?: string): string {
+  const t = d.trigger;
+  if (t.kind === "schedule") return t.schedule.every === "hourly" ? "Every hour · on the hour" : `${scheduleShort(t.schedule)} · ${t.schedule.tz.replace(/_/g, " ")}`;
+  if (t.kind === "webhook") {
+    try {
+      return hookUrl ? `POST ${new URL(hookUrl).pathname}` : "POST · its address once saved";
+    } catch {
+      return "POST · its address once saved";
+    }
+  }
+  if (t.kind === "teammate") return `${names.mate(t.mate)?.name ?? "Pick a crew mate"} · after each ${t.on === "task" ? "board task" : "turn"}`;
+  if (t.kind === "board") return `${names.room(t.room) || "a room that's gone"} · its board done`;
+  return d.ask?.trim() ? `Asks: ${d.ask.trim()}` : "Run now, or a crew mate runs it";
+}
+
+function TriggerBody({ d, names, pill, hookUrl }: { d: Draft; names: Names; pill: PillSay; hookUrl?: string }) {
   const Icon = TRIGGER_ICON[d.trigger.kind];
   return (
     <>
-      <div className="wf-node-top">
-        <span className="wf-tile">
-          <Icon className="size-4" />
-        </span>
-        <span className="wf-who-text">
-          <span className="wf-kind">Starts</span>
-          <span className="wf-who-name wrap">{triggerLong(d.trigger, names)}</span>
-        </span>
-      </div>
-      <div className="wf-node-body">
-        <div className="wf-node-rows">
-          {d.trigger.kind === "schedule" && d.trigger.schedule.every !== "hourly" && (
-            <span className="wf-row">
-              <ClockIcon className="size-3.5" /> {d.trigger.schedule.tz.replace(/_/g, " ")} time
-            </span>
-          )}
-          <span className="wf-row">
-            <UsersIcon className="size-3.5" /> In {d.room === TEAM_ROOM && names.pick ? "your Crew" : `the ${names.room(d.room) || "room that's gone"}`}
+      <Head
+        tile={
+          <span className="wf-tile" data-k="trigger">
+            <Icon className="size-4" />
           </span>
-          <span className="wf-row">
-            <HistoryIcon className="size-3.5" /> Up to {d.limits.perDay} a day · {d.limits.skipIfRunning ? "skips while one runs" : "waits for the room"}
-          </span>
-          {d.ask?.trim() && (
-            <span className="wf-row">
-              <MessageCircleQuestionIcon className="size-3.5" /> Run now asks: {d.ask.trim()}
-            </span>
-          )}
-        </div>
-      </div>
+        }
+        title={d.trigger.kind === "manual" ? "When you run it" : triggerLong(d.trigger, names)}
+        sub={<span className="tm-sub">In {d.room === TEAM_ROOM && names.pick ? "your Crew" : `the ${names.room(d.room) || "room that's gone"}`}</span>}
+        pill={pill}
+      />
+      <code className="wf-strip">{triggerStrip(d, names, hookUrl)}</code>
+      <span className="wf-chips">
+        <span className="wf-chip-sm">Up to {d.limits.perDay} a day</span>
+        <span className="wf-chip-sm">{d.limits.skipIfRunning ? "Skips while one runs" : "Waits for the room"}</span>
+      </span>
     </>
   );
 }
 
-function OutcomesBody({ d, others }: { d: Draft; others: { id: string; name: string }[] }) {
+function OutcomesBody({ d, others, pill }: { d: Draft; others: { id: string; name: string }[]; pill: PillSay }) {
   const o = d.outcomes;
   const then = o.then ? (others.find((w) => w.id === o.then)?.name ?? "a workflow that's gone") : "";
-  // Each says what happens, or, dimmed, plainly that it doesn't.
-  const rows: [LucideIcon, string, boolean][] = [
-    [FileTextIcon, o.brief ? "A brief in the room" : "No brief", o.brief],
-    [BellRingIcon, o.notify ? "Tells you when it ends" : "Doesn't tell you", o.notify],
-    [GitPullRequestIcon, o.pr ? "The lead opens one pull request" : "No pull request", o.pr],
-    [ZapIcon, then ? `Then starts “${then}”` : "Doesn't hand on", !!then],
+  const on: [LucideIcon, string][] = [
+    ...(o.brief ? [[FileTextIcon, "A brief"] as [LucideIcon, string]] : []),
+    ...(o.notify ? [[BellRingIcon, "Tells you"] as [LucideIcon, string]] : []),
+    ...(o.pr ? [[GitPullRequestIcon, "One pull request"] as [LucideIcon, string]] : []),
+    ...(then ? [[ZapIcon, `Then “${then}”`] as [LucideIcon, string]] : []),
   ];
   return (
     <>
-      <div className="wf-node-top">
-        <span className="wf-tile then">
-          <FlagIcon className="size-4" />
-        </span>
-        <span className="wf-who-text">
-          <span className="wf-kind">Then</span>
-          <span className="wf-who-name">When the run is through</span>
-        </span>
-      </div>
-      <div className="wf-node-body wf-outcomes">
-        {rows.map(([Icon, text, on]) => (
-          <span key={text} className={cn("wf-row", !on && "off")}>
-            {on ? <CheckIcon className="size-3.5" /> : <Icon className="size-3.5" />}
-            {text}
+      <Head
+        tile={
+          <span className="wf-tile" data-k="outcomes">
+            <FlagIcon className="size-4" />
           </span>
-        ))}
-      </div>
+        }
+        title="When the run is through"
+        sub={<span className="tm-sub">{on.length ? `${on.length} thing${on.length === 1 ? "" : "s"} happen` : "Nothing happens"}</span>}
+        pill={pill}
+      />
+      <span className="wf-chips">
+        {on.length ? (
+          on.map(([Icon, text]) => (
+            <span key={text} className="wf-chip-sm">
+              <Icon className="size-3" />
+              {text}
+            </span>
+          ))
+        ) : (
+          <span className="wf-chip-sm off">Nothing after</span>
+        )}
+      </span>
     </>
   );
 }
 
-/** A step's card: its number, its teammate's face and how it stands (mateStatus), what it does, and what it owns. */
-function StepBody({ s, n, names, room, at, asked, again = 0 }: { s: WorkflowStep; n: number; names: Names; room: string; /** How this step stands in the run going now. */ at: BoardStatus | null; /** Asked of its teammate's keeper in that run (the hosted service's). */ asked: WorkflowRunStep["asked"] | null; /** Sent back to it this many times in that run. */ again?: number }) {
+/** A step's card: its crew mate's face and how it stands (mateStatus), the first line of what it does, and what it owns. */
+function StepBody({ s, names, room, at, asked, again = 0, pill }: { s: WorkflowStep; n: number; names: Names; room: string; /** How this step stands in the run going now. */ at: BoardStatus | null; /** Asked of its teammate's keeper in that run (the hosted service's). */ asked: WorkflowRunStep["asked"] | null; /** Sent back to it this many times in that run. */ again?: number; pill: PillSay }) {
   const lead = s.mate === LEAD;
   const m = lead ? names.lead(room) : names.mate(s.mate);
-  // On this step in the run going now, the face and its line say so, as the card's "Working" does: the face read "Idle" beside it,
-  // being the teammate's standing in the Crew room (QA, 2026-10-28).
+  // On this step in the run going now, the face and its line say so: the face read "Idle" beside it, being the teammate's standing
+  // in the Crew room (QA, 2026-10-28).
   const onIt = at === "claimed" || at === "review";
   // Asked of its keeper: waiting on them, or turned down, said in their name.
   const waits = asked && at === "open" && asked.status === "open" ? { state: "waiting", line: `Waiting on ${asked.keeper} to take it on` } : asked?.status === "declined" ? { state: "idle", line: `${asked.keeper} didn't take it on` } : null;
   const says = m ? (onIt ? { state: "working", line: at === "review" ? "Being checked" : "On this step" } : (waits ?? mateStatus(m))) : null;
+  const does = firstLine(s.does);
   return (
     <>
-      <div className="wf-node-top">
-        {m ? <Face seed={m.look ?? m.name} size={30} status={onIt ? "working" : m.status} lead={lead} /> : <span className="wf-face-none" style={{ width: 30, height: 30 }} />}
-        <span className="wf-who-text">
-          <span className="wf-who-name">{m ? (lead ? `The lead · ${m.name}` : m.name) : lead ? "The lead" : "Pick a teammate"}</span>
-          {says ? <span className={cn("tm-sub", `s-${says.state}`)}>{says.line}</span> : <span className="tm-sub">{lead ? "Nobody leads this room" : "Nobody does this yet"}</span>}
+      <Head
+        tile={m ? <Face seed={m.look ?? m.name} size={28} status={onIt ? "working" : m.status} lead={lead} /> : <span className="wf-face-none" style={{ width: 28, height: 28 }} />}
+        title={m ? (lead ? `The lead · ${m.name}` : m.name) : lead ? "The lead" : "Pick a crew mate"}
+        sub={
+          says ? (
+            <span className={cn("tm-sub", `s-${says.state}`)}>
+              {again > 0 ? `Try ${again + 1} · ` : ""}
+              {says.line}
+            </span>
+          ) : (
+            <span className="tm-sub">{lead ? "Nobody leads this room" : "Nobody does this yet"}</span>
+          )
+        }
+        pill={pill}
+      />
+      <code className={cn("wf-strip", !does && "muted")} title={s.does.trim() || undefined}>
+        {does || "Say what this step does."}
+      </code>
+      {s.owns.length > 0 && (
+        <span className="wf-chips">
+          {s.owns.slice(0, 3).map((o) => (
+            <span key={o} className="wf-chip-sm" title={o}>
+              <FolderIcon className="size-3" />
+              {base(o)}
+            </span>
+          ))}
+          {s.owns.length > 3 && <span className="wf-chip-sm">+{s.owns.length - 3}</span>}
         </span>
-        {again > 0 && <span className="wf-again">Try {again + 1}</span>}
-        <span className="wf-num" title={`Step ${n}`} aria-label={`Step ${n}`}>
-          {n}
-        </span>
-      </div>
-      <div className="wf-node-body">
-        <p className={cn("wf-does", !s.does.trim() && "muted")}>{s.does.trim() || "Say what this step does."}</p>
-        {s.owns.length > 0 && (
-          <span className="wf-owns">
-            {s.owns.slice(0, 3).map((o) => (
-              <span key={o} className="wf-own" title={o}>
-                <FolderIcon className="size-3" />
-                {base(o)}
-              </span>
-            ))}
-            {s.owns.length > 3 && <span className="wf-own">+{s.owns.length - 3}</span>}
-          </span>
-        )}
-      </div>
+      )}
     </>
   );
 }
 
 /**
- * A check's card or your OK's: who checks (or you), what has to hold or what you're asked, and what happens when it isn't passed.
- * Its last answer in the run going now, under it (NodeCard).
+ * A check's card or your OK's: who checks (or you), what has to hold or what you're asked, and its two answers under it, where each
+ * sends the work (Canvas).
  */
-function GateBody({ s, n, steps, names, room, run }: { s: WorkflowStep; n: number; steps: WorkflowStep[]; names: Names; room: string; run: ReturnType<RunStepOf> }) {
+function GateBody({ s, names, room, run, pill }: { s: WorkflowStep; n: number; steps: WorkflowStep[]; names: Names; room: string; run: ReturnType<RunStepOf>; pill: PillSay }) {
   const ok = s.kind === "approve";
   const m = ok ? null : s.mate === LEAD ? names.lead(room) : names.mate(s.mate);
   const onIt = run?.status === "claimed" || run?.status === "review";
+  const does = firstLine(s.does);
   return (
     <>
-      <div className="wf-node-top">
-        {ok ? (
-          <span className="wf-tile ok" aria-hidden="true">
-            <HandIcon className="size-4" />
+      <Head
+        tile={
+          ok ? (
+            <span className="wf-tile" data-k="ok" aria-hidden="true">
+              <HandIcon className="size-4" />
+            </span>
+          ) : m ? (
+            <Face seed={m.look ?? m.name} size={28} status={onIt ? "working" : m.status} lead={s.mate === LEAD} />
+          ) : (
+            <span className="wf-tile" data-k="check" aria-hidden="true">
+              <ShieldCheckIcon className="size-4" />
+            </span>
+          )
+        }
+        title={ok ? "You" : m ? (s.mate === LEAD ? `The lead · ${m.name}` : m.name) : "Pick who checks"}
+        sub={
+          <span className="tm-sub">
+            {(run?.again ?? 0) > 0 ? `Try ${(run?.again ?? 0) + 1} · ` : ""}
+            {ok ? "Asked before it goes on" : onIt ? "Checking" : "Checks the work so far"}
           </span>
-        ) : m ? (
-          <Face seed={m.look ?? m.name} size={30} status={onIt ? "working" : m.status} lead={s.mate === LEAD} />
-        ) : (
-          <span className="wf-face-none" style={{ width: 30, height: 30 }} />
-        )}
-        <span className="wf-who-text">
-          <span className="wf-who-name">{ok ? "You" : m ? (s.mate === LEAD ? `The lead · ${m.name}` : m.name) : "Pick who checks"}</span>
-          <span className="tm-sub">{ok ? "Asked before it goes on" : onIt ? "Checking" : "Checks the work so far"}</span>
-        </span>
-        {(run?.again ?? 0) > 0 && <span className="wf-again">Try {(run?.again ?? 0) + 1}</span>}
-        {/* Its kind and its place in the order, in one: a check's shield, your OK's hand. */}
-        <span className={cn("wf-num", ok ? "ok" : "check")} title={`Step ${n} · ${ok ? "Your OK" : "Check"}`} aria-label={`Step ${n}, ${ok ? "your OK" : "a check"}`}>
-          {ok ? <HandIcon className="size-3" /> : <ShieldCheckIcon className="size-3" />}
-          {n}
-        </span>
-      </div>
-      <div className="wf-node-body">
-        <p className={cn("wf-does", !s.does.trim() && "muted")}>{s.does.trim() ? (ok ? s.does.trim() : `Goes on if ${s.does.trim().replace(/^./, (c) => c.toLowerCase())}`) : ok ? "Say what you're asked." : "Say what has to hold."}</p>
-      </div>
+        }
+        pill={pill}
+      />
+      <code className={cn("wf-strip", !does && "muted")} title={s.does.trim() || undefined}>
+        {does ? (ok ? does : `PASS if ${does.replace(/^./, (c) => c.toLowerCase())}`) : ok ? "Say what you're asked." : "Say what has to hold."}
+      </code>
     </>
   );
 }
@@ -2364,19 +2596,7 @@ function TriggerForm({ identity, d, names, hookUrl, set }: { identity: Identity;
   const t = d.trigger;
   const sched = t.kind === "schedule" ? t.schedule : null;
   const setSched = (c: Partial<AgentSchedule>) => sched && set({ trigger: { kind: "schedule", schedule: { ...sched, ...c } } });
-  const pick = (k: TriggerKind) =>
-    set({
-      trigger:
-        k === "schedule"
-          ? { kind: "schedule", schedule: { every: "weekly", at: "09:00", days: WEEKDAYS, tz: TZ } }
-          : k === "webhook"
-            ? { kind: "webhook", secret: "" }
-            : k === "teammate"
-              ? { kind: "teammate", mate: names.pickable[0]?.id ?? "", on: "turn" }
-              : k === "board"
-                ? { kind: "board", room: names.rooms.find((r) => r.id !== d.room)?.id ?? TEAM_ROOM }
-                : { kind: "manual" },
-    });
+  const pick = (k: TriggerKind) => set({ trigger: triggerOf(k, names, d.room) });
   return (
     <>
       <Field label="What starts it">

@@ -1,7 +1,7 @@
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, PencilLineIcon, ShieldCheckIcon, Undo2Icon, BarChart3Icon, CircleDotIcon, CopyIcon, FileCodeIcon, FileDiffIcon, FileTextIcon, GitPullRequestIcon, GlobeIcon, HistoryIcon, LayoutGridIcon, LinkIcon, ListChecksIcon, MailIcon, MessageSquareIcon, type LucideIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, CheckIcon, ChevronRightIcon, PencilLineIcon, ShieldCheckIcon, Undo2Icon, BarChart3Icon, CircleDotIcon, CopyIcon, FileCodeIcon, FileDiffIcon, FileTextIcon, GitPullRequestIcon, GlobeIcon, Maximize2Icon as ExpandIcon, MonitorPlayIcon, HistoryIcon, LayoutGridIcon, LinkIcon, ListChecksIcon, MailIcon, MessageSquareIcon, type LucideIcon } from "lucide-react";
 import { AtSignIcon, CalendarClockIcon, Columns2Icon, FlaskConicalIcon, ImagesIcon, ScaleIcon, TableIcon, TextCursorInputIcon, TrendingDownIcon, TrendingUpIcon, VideoIcon } from "./gen-ui-marks.js";
 import { tickEvery } from "./presence.js";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import type { SessionState } from "../session/projection.js";
 import { MAIN_LANE, type SessionEvent } from "../types.js";
 import { answerText, fieldProblem, filled, pickText, testCounts, type ChangedFile, type CompareSide, type FormField, type LinkItem, type StatTile, type Tone, type UiAction, type UiCard } from "../gen-ui-model.js";
@@ -15,7 +15,13 @@ import { SiteIcon } from "./WorkRail.js";
 import type { Send } from "./useSession.js";
 import { Picker } from "./ui.js";
 import "./gen-ui.css";
+// What an agent showed (show), only once such a card is drawn: none of it loads with the session screen.
+const VisualCard = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.VisualCard })));
+const ItemView = lazy(() => import("./gen-ui-visual.js").then((m) => ({ default: m.ItemView })));
+const openItem = (...a: Parameters<typeof import("./gen-ui-visual.js").openItem>) => void import("./gen-ui-visual.js").then((m) => m.openItem(...a));
 import { Guard, GuardLine } from "./guard.js";
+import { mateOn } from "./Teammates.js";
+import { teamColour } from "./teammate-block.js";
 
 /**
  * A card an agent drew in the chat (gen-ui.ts show_ui): where it was first shown, as it is now (shown again
@@ -26,7 +32,7 @@ import { Guard, GuardLine } from "./guard.js";
  * "GO ALL OUT"; the mock in Friday Work HQ product/designs/generative-ui-mock.html): its title and a line under it, the thing
  * itself, and a foot with what can be done; pressed, the foot says what was sent, and the card stays as it was answered.
  */
-function GenCardDrawn({ ev, events, send, sid, invite }: { ev: SessionEvent; state: SessionState; events: SessionEvent[]; send: Send; sid: string; invite: string; stamp?: ReactNode }) {
+function GenCardDrawn({ ev, state, events, send, sid, invite }: { ev: SessionEvent; state: SessionState; events: SessionEvent[]; send: Send; sid: string; invite: string; stamp?: ReactNode }) {
   const id = ev.body.type === "ui.card" ? ev.body.id : "";
   const lane = ev.lane ?? MAIN_LANE;
   // Found once per new event, not on every redraw: the chat redraws on every word an agent streams.
@@ -35,13 +41,19 @@ function GenCardDrawn({ ev, events, send, sid, invite }: { ev: SessionEvent; sta
   const card = last.body.type === "ui.card" ? last.body.card : null;
   const answer = useMemo(() => (card ? answerOf(events, lane, ev.seq, id, card.title) : null), [events, lane, ev.seq, id, card]);
   const sender = useAnswer(card, id, lane, send);
+  // The session's folders, as the server lists them for its files (app.ts work route): where a shown page's pictures are.
+  const roots = useMemo(() => [...new Set(Object.values(state.engines).map((e) => e.cwd).filter((c): c is string => !!c))], [state.engines]);
   if (ev.body.type !== "ui.card" || !card) return null;
   if (same[0] && same[0].seq !== ev.seq) return null;
   // A kind no longer drawn (a plan or status card from before 2026-11-02) is nothing, not a broken card.
   if (!(card.kind in DRAW)) return null;
-  const p: CardProps = { card, id, lane, seq: ev.seq, events, answer, sender, sid, invite, updatedAt: last.ts };
+  const p: CardProps = { card, id, lane, seq: ev.seq, events, answer, sender, sid, invite, updatedAt: last.ts, roots };
+  // A crew mate's card is in its colour (Arun, 2026-11-30: "rework the generative visuals and dynamic UI stuff in the crew and crew
+  // rooms too"): its charts, its picks and its mark, so a room's cards say whose they are without a word.
+  const mate = mateOn(lane);
+  const who = mate ? teamColour(mate.look ?? mate.name) : null;
   return (
-    <div className="gu-wrap" data-kind={card.kind}>
+    <div className="gu-wrap" data-kind={card.kind} {...(who ? { "data-crew": "", style: { ["--who" as string]: who, ["--agent" as string]: who } } : {})}>
       {DRAW[card.kind](p)}
     </div>
   );
@@ -49,7 +61,7 @@ function GenCardDrawn({ ev, events, send, sid, invite }: { ev: SessionEvent; sta
 
 type Answer = { action: string; values: Record<string, string | string[]>; text: string };
 type Sender = { sending: string | null; go: (action: string, label: string, values?: Record<string, string | string[]>, extra?: string[]) => void };
-type CardProps = { card: UiCard; id: string; lane: string; seq: number; events: SessionEvent[]; answer: Answer | null; sender: Sender; sid: string; invite: string; updatedAt: number };
+type CardProps = { card: UiCard; id: string; lane: string; seq: number; events: SessionEvent[]; answer: Answer | null; sender: Sender; sid: string; invite: string; updatedAt: number; roots: string[] };
 
 const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
   choices: (p) => <Choices {...p} />,
@@ -65,6 +77,27 @@ const DRAW: Record<UiCard["kind"], (p: CardProps) => ReactNode> = {
   links: (p) => <Links {...p} />,
   file: (p) => <FileCard {...p} />,
   timeline: (p) => <Timeline {...p} />,
+  // What it made, as it is (gen-ui-visual.tsx): takes on a design to pick from are the pictures card, each take drawn as itself.
+  visual: (p) =>
+    p.card.pick ? (
+      <Pictures {...p} />
+    ) : (
+      <Suspense fallback={null}>
+      <VisualCard
+        card={p.card}
+        id={p.id}
+        lane={p.lane}
+        sid={p.sid}
+        invite={p.invite}
+        roots={p.roots}
+        shell={(aside, body) => (
+          <Shell card={p.card} className="gc-visual" aside={aside}>
+            {body}
+          </Shell>
+        )}
+      />
+      </Suspense>
+    ),
   table: (p) => (
     <Shell card={p.card}>
       <Table card={p.card} />
@@ -114,7 +147,7 @@ function useAnswer(card: UiCard | null, id: string, lane: string, send: Send): S
 
 /** Each kind's small mark at its head: what kind of thing it is, at a glance. */
 type Mark = LucideIcon | ((p: React.SVGProps<SVGSVGElement>) => React.ReactElement);
-const MARK: Partial<Record<UiCard["kind"], Mark>> = { pictures: ImagesIcon, changes: FileDiffIcon, run: FlaskConicalIcon, select: ListChecksIcon, goahead: ShieldCheckIcon, stats: BarChart3Icon, slots: CalendarClockIcon, matrix: ScaleIcon, links: LinkIcon, file: FileCodeIcon, timeline: HistoryIcon, table: TableIcon, chart: BarChart3Icon, compare: Columns2Icon, form: TextCursorInputIcon, sources: GlobeIcon };
+const MARK: Partial<Record<UiCard["kind"], Mark>> = { visual: MonitorPlayIcon, pictures: ImagesIcon, changes: FileDiffIcon, run: FlaskConicalIcon, select: ListChecksIcon, goahead: ShieldCheckIcon, stats: BarChart3Icon, slots: CalendarClockIcon, matrix: ScaleIcon, links: LinkIcon, file: FileCodeIcon, timeline: HistoryIcon, table: TableIcon, chart: BarChart3Icon, compare: Columns2Icon, form: TextCursorInputIcon, sources: GlobeIcon };
 const DRAFT_ON: Record<NonNullable<UiCard["channel"]>, { icon: Mark; word: string }> = { email: { icon: MailIcon, word: "Email" }, x: { icon: AtSignIcon, word: "Post on X" }, linkedin: { icon: LayoutGridIcon, word: "LinkedIn post" }, chat: { icon: MessageSquareIcon, word: "Chat message" }, post: { icon: PencilLineIcon, word: "Post" }, doc: { icon: FileTextIcon, word: "Doc" }, sms: { icon: MessageSquareIcon, word: "Text message" } };
 
 /** The card every kind shares: its mark, title, a line under it, what sits at its right, then the thing, then its foot. */
@@ -223,8 +256,10 @@ function Choices({ card, seq, answer, sender }: CardProps) {
 }
 
 /** Pictures: two to four options as the pictures themselves, picked by a press or its letter; one is sent. */
-function Pictures({ card, answer, sender }: CardProps) {
-  const options = card.options ?? [];
+function Pictures({ card, id, lane, answer, sender, sid, invite, roots }: CardProps) {
+  // Takes an agent showed (show with pick): each drawn as what it is (a page working, a picture), opening big from its corner.
+  const takes = card.kind === "visual" ? (card.shown ?? []) : null;
+  const options: { label: string; detail?: string; image?: string }[] = takes ? takes.map((t) => ({ label: t.label, ...(t.note ? { detail: t.note } : {}) })) : (card.options ?? []);
   const done = answer ? String(answer.values.option ?? "") : null;
   const [sel, setSel] = useState<string | null>(null);
   const [writing, setWriting] = useState(false);
@@ -272,11 +307,29 @@ function Pictures({ card, answer, sender }: CardProps) {
     >
       <div className={cn("pc", (done || sender.sending) && "done")} role="radiogroup" aria-label={card.title} tabIndex={0} onKeyDown={keys} data-n={options.length}>
         {options.map((o, i) => {
-          const src = o.image ? localPicture(o.image) : null;
+          const image = o.image;
+          const src = image ? localPicture(image) : null;
+          const take = takes?.[i];
           return (
-            <button key={o.label} type="button" role="radio" aria-checked={chosen === o.label} className="pc-opt" disabled={!!done || !!sender.sending} onClick={() => setSel(o.label)} onDoubleClick={() => pick(o.label)}>
-              <span className="pc-shot">
-                {src ? <img src={src} alt="" loading="lazy" onLoad={(e) => (e.currentTarget.dataset.on = "")} /> : <span className="pc-missing">{o.image}</span>}
+            <button key={o.label} type="button" role="radio" aria-checked={chosen === o.label} className="pc-opt" disabled={!!done || !!sender.sending} onClick={() => setSel(o.label)} onDoubleClick={() => (take ? openItem(sid, card, id, lane, i) : pick(o.label))}>
+              <span className={cn("pc-shot", take && "pc-take")}>
+                {take ? (
+                  <Suspense fallback={null}>
+                    <ItemView item={take} sid={sid} invite={invite} roots={roots} size="tile" />
+                  </Suspense>
+                ) : src ? <img src={src} alt="" loading="lazy" onLoad={(e) => (e.currentTarget.dataset.on = "")} /> : <span className="pc-missing">{image}</span>}
+                {take && (
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    className="pc-open"
+                    title="Open it big"
+                    aria-label={`Open ${o.label} big`}
+                    onClick={(e) => (e.stopPropagation(), openItem(sid, card, id, lane, i))}
+                  >
+                    <ExpandIcon aria-hidden="true" />
+                  </span>
+                )}
                 {o.label === card.recommended && <span className="gc-rec">Recommended</span>}
               </span>
               <span className="pc-cap">

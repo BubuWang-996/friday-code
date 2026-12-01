@@ -6,6 +6,7 @@ import { MAIN_LANE, type DiffFile, type Member, type PresenceMember, type Sessio
 import { buildDigest, type Digest } from "../session/digest.js";
 import type { Identity } from "./storage.js";
 import { earlySocket } from "./early.js";
+import type { ArtifactDraft } from "../step-words.js";
 
 export type { Digest } from "../session/digest.js";
 
@@ -40,10 +41,12 @@ type ServerMsg =
   | { kind: "earlier"; events: SessionEvent[]; more?: boolean }
   | { kind: "event"; event: SessionEvent }
   /** "tool": the step it is writing out, in words (step-words.ts draftingWords), replacing the last. */
-  | { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; lane?: string }
+  | { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; art?: ArtifactDraft; lane?: string }
   /** A coding tool's change set while its turn runs, logged only as the turn ends. */
   | { kind: "diff"; base: string; files: DiffFile[]; lane?: string }
   | { kind: "pong" }
+  /** What a lane's tool is doing in its own screen, from its hooks (runner/tool-hooks.ts); null once the screen is handed back. */
+  | { kind: "live"; state: "working" | "waiting" | "ready" | null; step?: string; at: number; lane?: string }
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   | { kind: "focus"; id: string; at: Focus | null }
   | { kind: "invites"; invites: Record<string, string> | null }
@@ -52,7 +55,7 @@ type ServerMsg =
   | { kind: "closing"; code: number; reason: string };
 
 /** `tool`: the step it is writing out now, in words ("Writing instructions for 9 subagents"), until its words or the step itself come. */
-export type Streams = Record<string, { text: string; reasoning: string; tool?: string }>;
+export type Streams = Record<string, { text: string; reasoning: string; tool?: string; /** With `tool`: the artifact it is writing into (step-words.ts ArtifactDraft), for its pointer. */ art?: ArtifactDraft }>;
 
 /**
  * What each agent is typing, after one more message from the server.
@@ -61,12 +64,12 @@ export type Streams = Record<string, { text: string; reasoning: string; tool?: s
  * and an agent finishing (a message, the run ending, a pause or cancel) closes only its own stream, so the
  * other agent's half-written answer stays on screen.
  */
-export function streamsAfter(streams: Streams, m: { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; lane?: string } | { kind: "event"; event: { lane?: string; body: { type: string } } }): Streams {
+export function streamsAfter(streams: Streams, m: { kind: "delta"; text: string; channel?: "text" | "reasoning" | "tool"; art?: ArtifactDraft; lane?: string } | { kind: "event"; event: { lane?: string; body: { type: string } } }): Streams {
   if (m.kind === "delta") {
     const lane = m.lane ?? MAIN_LANE;
-    const { tool: _was, ...cur } = streams[lane] ?? { text: "", reasoning: "" };
+    const { tool: _was, art: _art, ...cur } = streams[lane] ?? { text: "", reasoning: "" };
     // A step being written out replaces the last one said; its words or thinking after it mean it is done writing it.
-    if (m.channel === "tool") return { ...streams, [lane]: { ...cur, tool: m.text } };
+    if (m.channel === "tool") return { ...streams, [lane]: { ...cur, tool: m.text, ...(m.art ? { art: m.art } : {}) } };
     return { ...streams, [lane]: m.channel === "reasoning" ? { ...cur, reasoning: cur.reasoning + m.text } : { ...cur, text: cur.text + m.text } };
   }
   const t = m.event.body.type;
@@ -179,6 +182,8 @@ interface Live {
   partial?: boolean;
   /** Where each other person is looking, while they are here. */
   focus: Record<string, Focus>;
+  /** What each lane's tool is doing in its own screen (the terminal view), from its hooks: by lane, live only (runner/tool-hooks.ts). */
+  live?: Record<string, { state: "working" | "waiting" | "ready"; step?: string; at: number }>;
   /** What each agent is typing right now, by lane. Two agents at once are two streams. */
   streams: Streams;
 }
@@ -195,7 +200,7 @@ const RECENT_MAX = 5;
 const fromRecent = (sid: string): Live => {
   const kept = recent.get(sid);
   // What someone was typing, and who was here, belonged to that moment; the log and the state still hold.
-  return kept ? { ...kept, streams: {}, presence: [], anonymous: 0, focus: {}, seenSeq: undefined } : empty();
+  return kept ? { ...kept, streams: {}, presence: [], anonymous: 0, focus: {}, live: {}, seenSeq: undefined } : empty();
 };
 
 /**
@@ -329,6 +334,8 @@ export function useSession(sid: string, invite: string, who: Identity) {
           l.me = m.you;
           l.state = m.state;
           l.events = eventsAfterHello(l.events, m);
+          // What a tool was doing in its own screen was said live: after a drop (a sleep, a restart) it is told again by its next hook.
+          l.live = {};
           l.digest = m.digest;
           l.seenSeq = m.seenSeq ?? 0;
           l.invites = m.invites;
@@ -370,6 +377,14 @@ export function useSession(sid: string, invite: string, who: Identity) {
           return rerenderSoon();
         case "pong":
           return;
+        case "live": {
+          const lane = m.lane ?? MAIN_LANE;
+          const next = { ...l.live };
+          if (m.state) next[lane] = { state: m.state, ...(m.step ? { step: m.step } : {}), at: m.at };
+          else delete next[lane];
+          l.live = next;
+          return rerenderSoon();
+        }
         case "presence":
           l.presence = m.members;
           l.anonymous = m.anonymous ?? 0;

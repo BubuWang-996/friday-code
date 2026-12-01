@@ -9,7 +9,8 @@ import { devNull, homedir } from "node:os";
 import path from "node:path";
 import { codexEffort, ENGINE_EFFORTS, ENGINE_NAMES, TOOL_MODES, type AgentTaskStatus, type EngineEffort, type EngineMode, type EngineTool, type ToolCall } from "../types.js";
 import { testFailedInChain } from "../receipt.js";
-import { draftingFiles, draftingWords } from "../step-words.js";
+import { artifactAct, artifactDraft, draftingFiles, draftingWords, type ArtifactDraft } from "../step-words.js";
+import { withDraftParts } from "../live-draft.js";
 import { contains } from "../folder-key.js";
 import { execCli, noteBackground } from "./spawn-cli.js";
 import { accountEnv } from "./accounts.js";
@@ -29,10 +30,29 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
  * same way.
  */
 
+/**
+ * The pointer's delta for a step writing into an artifact: sent when its words change, it quotes a new passage, or it has typed
+ * a few more letters since the last (not every chunk: a long page is thousands of them).
+ */
+export function artDelta(d: { tool: string; json: string; said: string; typed?: number; find?: string }, said: string): AdapterOut[] {
+  const art = withDraftParts(artifactDraft(d.tool, d.json), d.json);
+  // How far its input has come: what it types is kept to its last 600 letters, so its own length stops growing.
+  const typed = d.json.length;
+  const moved = (art?.find ?? "") !== (d.find ?? "");
+  // A few letters at a time, fewer the longer it gets: a whole new doc goes out as it grows, not per chunk.
+  // By what it carries whole (a page made, a canvas written anew), not the tail the pointer types: a long one goes out less often.
+  const size = Math.max(art?.typing?.length ?? 0, art?.content?.length ?? 0, art?.replace?.length ?? 0);
+  if (said === d.said && !moved && (!art || typed - (d.typed ?? 0) < Math.max(6, size / 40))) return [];
+  d.said = said;
+  d.typed = typed;
+  d.find = art?.find ?? "";
+  return said ? [{ kind: "delta", channel: "tool", text: said, ...(art ? { art } : {}) }] : [];
+}
+
 export type AdapterOut =
   | { kind: "session"; id: string }
   /** "tool": a step it is still writing out, said in words (step-words.ts draftingWords); each replaces the last, never joined. */
-  | { kind: "delta"; text: string; channel: "text" | "reasoning" | "tool" }
+  | { kind: "delta"; text: string; channel: "text" | "reasoning" | "tool"; /** With "tool": the artifact it is writing into, for its pointer (step-words.ts artifactDraft). */ art?: ArtifactDraft }
   | { kind: "message"; text: string; toolCalls: ToolCall[]; reasoning?: string }
   /** `pictures`: the pictures its answer carried (tool-pictures.ts), kept as files by the runner, never sent as they are. */
   | { kind: "result"; callId: string; name: string; output: string; isError: boolean; pictures?: Picture[] }
@@ -107,7 +127,7 @@ export interface TurnSpec {
    * private config file, Codex's `-c` settings and the environment holding their keys, and Amp's map. The ACP tools get theirs
    * in `acpMcp`.
    */
-  connections?: { names: string[]; claudeFile?: string; codexArgs: string[]; codexEnv: Record<string, string>; amp: Record<string, unknown> };
+  connections?: { names: string[]; claudeFile?: string; codexArgs: string[]; codexEnv: Record<string, string>; amp: Record<string, unknown>; /** A crew mate's: Claude Code's deny rules for the tools and servers it wasn't given (connections.ts claudeDenied). */ deny?: string[] };
   /**
    * A one-off question (ask.ts), never resumed: run without saving it as a conversation of the tool's own, so Friday's questions
    * in the background don't fill the person's Codex or Claude Code history (Arun, 2026-11-17: "how to avoid this appearing in the
@@ -376,7 +396,7 @@ export function resultError(m: { result?: unknown; errors?: unknown; subtype?: u
 }
 
 /** What a coding tool is told when it asks the person something with nobody there to ask: decide, and say what was chosen. */
-export const DECIDE_YOURSELF = "Nobody is being asked in Auto. Decide for yourself, and say in your answer what you chose and why.";
+export const DECIDE_YOURSELF = "Nobody is being asked in Full access. Decide for yourself, and say in your answer what you chose and why.";
 
 /** Codex's requestUserInput answered for each question it asked (`questions[].id`), with DECIDE_YOURSELF. */
 export function decideAnswers(params: unknown): Record<string, { answers: string[] }> {
@@ -671,6 +691,9 @@ export const claude: Adapter = {
     ...(t.friday ? ["--mcp-config", claudeConfig(t.friday), "--allowedTools", "mcp__friday"] : []),
     // The servers set up in Friday's Connections, from a file only this person can read (it holds their keys).
     ...(t.connections?.claudeFile ? ["--mcp-config", t.connections.claudeFile] : []),
+    // A crew mate's apps (mate-apps.ts): the tools above the level it was given, and the person's own servers, denied, which
+    // holds in every permission mode, auto's included.
+    ...(t.connections?.deny?.length ? ["--disallowedTools", ...t.connections.deny] : []),
     // The person's skills in every mode, unasked: a skill is instructions to read, and anything it then runs or changes is
     // asked about as usual. In Manual a skill's use stopped the turn for a yes that told nobody anything.
     "--allowedTools",
@@ -785,9 +808,12 @@ export const claude: Adapter = {
           if (e.delta?.type === "input_json_delta") {
             const d = drafts.get(Number(e.index));
             // Only until its target is known (the path or what the subagent is for comes first): the rest is the body.
-            if (!d || d.json.length > 4000) return [];
+            // An artifact's text is followed to the end, for the pointer typing it in the Work panel (artifactDraft).
+            const art = !!d && !!artifactAct(d.tool);
+            if (!d || d.json.length > (art ? 400_000 : 4000)) return [];
             d.json += str(e.delta.partial_json);
             const said = draftingWords(d.tool, d.json, d.n);
+            if (art) return artDelta(d, said);
             if (!said || said === d.said) return [];
             d.said = said;
             return [{ kind: "delta", channel: "tool", text: said }];
@@ -3268,6 +3294,8 @@ export const pi: Adapter = {
     let over = false;
     /** The tool call it was last said to be writing (message_update toolcall_*), until its message ends. */
     let drafting = "";
+    /** A Pi tool call writing into an artifact: its input so far, for the pointer (artDelta). */
+    let piArt: { tool: string; json: string; said: string; typed?: number; find?: string } | null = null;
     let started = false;
     let window = 0;
     let model = "";
@@ -3439,7 +3467,9 @@ export const pi: Adapter = {
           // A tool call it is still writing (pi-ai's toolcall_start and toolcall_delta): said as the step it will be (step-words.ts).
           if (e.type === "toolcall_start" || e.type === "toolcall_delta") {
             const block = e.partial?.content?.[Number(e.contentIndex)] ?? e.toolCall ?? {};
-            const said = draftingWords(str(block.name), block.arguments && typeof block.arguments === "object" ? JSON.stringify(block.arguments) : str(block.arguments));
+            const args = block.arguments && typeof block.arguments === "object" ? JSON.stringify(block.arguments) : str(block.arguments);
+            const said = draftingWords(str(block.name), args);
+            if (artifactAct(str(block.name))) return artDelta((piArt = piArt?.tool === str(block.name) ? { ...piArt, json: args } : { tool: str(block.name), json: args, said: "" }), said);
             if (!said || said === drafting) return [];
             drafting = said;
             return [{ kind: "delta", channel: "tool", text: said }];
@@ -3448,6 +3478,7 @@ export const pi: Adapter = {
         }
         case "message_end":
           drafting = "";
+          piArt = null;
           return m.message?.role === "assistant" ? assistant(m.message) : [];
         case "tool_execution_end": {
           const id = str(m.toolCallId);

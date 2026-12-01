@@ -18,6 +18,7 @@ import { appendFile, mkdir, open, readFile, rename, stat, statfs, unlink } from 
 import type http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { format } from "node:util";
 import { osName } from "./feedback.js";
 import { ops } from "./ops.js";
@@ -212,7 +213,31 @@ export function installProcessLog(home: string = defaultHome(), o: { what?: stri
     ops.error("process", `uncaught exception: ${err?.message ?? String(err)}`);
   });
   log.line("info", `${o.what ?? "Friday"} started: ${fridayLine()}, pid ${process.pid}`);
+  watchStalls(log);
   return log;
+}
+
+/** The longest this process's event loop was held up, and how often past STALL_MS, since it started (Health's `stalls`). */
+const stalls = { worst: 0, count: 0, last: null as number | null };
+/** A hold-up long enough for a person to feel: the page's messages, the agents' steps and every timer wait behind it. */
+const STALL_MS = 1000;
+/**
+ * Hold-ups of the event loop, looked at once a minute and logged when one passed STALL_MS: a long run's hiccups said where they
+ * can be found, after Orca's hang watchdog (stablyai/orca src/main/hang-watchdog; Arun, 2026-11-30: "see how they are able to
+ * run so smoothly"). Costs a timer a minute and a histogram the runtime keeps.
+ */
+function watchStalls(log: RotatingLog): void {
+  const h = monitorEventLoopDelay({ resolution: 20 });
+  h.enable();
+  setInterval(() => {
+    const max = Math.round(h.max / 1e6);
+    h.reset();
+    if (max < STALL_MS) return;
+    stalls.count += 1;
+    stalls.worst = Math.max(stalls.worst, max);
+    stalls.last = Date.now();
+    log.line("warn", `the event loop was held up for ${max} ms in the last minute`);
+  }, 60_000).unref();
 }
 
 /** Logged without going to the console: what a window did (desktop.ts), which nobody watches a terminal for. */
@@ -345,6 +370,8 @@ export interface Health {
   log: { bytes: number; most: number };
   /** Errors logged in the last seven days, and when the newest was. */
   errors: { week: number; last: number | null };
+  /** Event-loop hold-ups past a second since this process started: how many, the longest (ms), and when the newest was. */
+  stalls?: { count: number; worst: number; last: number | null };
 }
 
 export interface HealthInput {
@@ -424,6 +451,7 @@ export async function health(i: HealthInput): Promise<Health> {
     data,
     log: { bytes: sizes.reduce((a, b) => a + b, 0), most: 3 * 5 * 1024 * 1024 },
     errors: { week: week.length, last: week.length ? Math.max(...week) : null },
+    stalls: { ...stalls },
   };
 }
 

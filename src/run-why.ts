@@ -1,3 +1,5 @@
+import { wakeOf } from "./teammate-checkins.js";
+import { checkWord, isGoalCheck } from "./teammate-goals.js";
 import type { SessionEvent } from "./types.js";
 
 /**
@@ -5,11 +7,13 @@ import type { SessionEvent } from "./types.js";
  * handed it over or asked, a routine came round, a wake it set went off, Friday checked or nudged it, another session or an app
  * wrote. Read from what caused its run.started; the same words on the run in its chat and in its Spend.
  */
-export type WhyKind = "asked" | "mate" | "routine" | "wake" | "friday" | "session" | "app";
+export type WhyKind = "asked" | "mate" | "routine" | "goal" | "wake" | "friday" | "session" | "app";
 export interface Why {
   kind: WhyKind;
-  /** "Ada asked", "From Sage", "Routine · Stand-up", "Woke: PR #12 merged". */
+  /** "Ada asked", "From Sage", "Routine · Stand-up", "Woke: PR #12 merged", "Woke on · email from dana@acme.com". */
   label: string;
+  /** A crew mate's wake: what woke it (teammate-checkins.ts wakeMarkOf), for the label's mark. */
+  mark?: string;
 }
 
 const first = (name: string) => name.split(/\s+/)[0] || name;
@@ -35,6 +39,11 @@ export function whyRun(events: readonly SessionEvent[], started: SessionEvent, m
   if (b.handoff) return { kind: "mate", label: "Handed on to it" };
   if (cause.actor.kind === "human") return { kind: "asked", label: me && cause.actor.id === me ? "You asked" : `${first(cause.actor.name)} asked` };
   const text = b.text.trimStart();
+  // A crew mate's wake (teammate-checkins.ts wakeText): what happened, as its first line says it.
+  const woke = wakeOf(text);
+  if (woke) return { kind: "wake", label: `Woke on · ${woke.reason.slice(0, 80)}`, ...(woke.mark ? { mark: woke.mark } : {}) };
+  // A goal it owns, checked on its schedule (teammate-goals.ts): "Goal · daily check".
+  if (isGoalCheck(text)) return { kind: "goal", label: `Goal · ${checkWord(text)}` };
   if (text.startsWith("[Check-in]")) {
     const name = /routine, "([^"]+)"/.exec(text)?.[1];
     return { kind: "routine", label: name ? `Routine · ${name}` : "Routine" };

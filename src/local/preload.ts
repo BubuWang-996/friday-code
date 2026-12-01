@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
    * Told when the computer wakes from sleep or is unlocked (desktop.ts powerMonitor): sleep doesn't hide the page, so a session's
    * socket can look open to nothing, and the page checks its links at once rather than at the next ping (client/useSession.ts).
    */
+  /** From a session's own window (client/session-window.ts): bring the main window forward. */
+  focusMain: (): void => ipcRenderer.send("friday:focus-main"),
   onResume: (fn: () => void): (() => void) => {
     const h = () => fn();
     ipcRenderer.on("friday:resume", h);
@@ -56,6 +58,18 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
       const h = (_e: unknown, ask: { sid: string; url: string }) => fn(ask);
       ipcRenderer.on("friday:browser-open", h);
       return () => void ipcRenderer.off("friday:browser-open", h);
+    },
+    /** A crew mate's screen (client/MateScreen.tsx): drawn (its webview's id) or closed (0), asked for, and each step it takes. */
+    screen: (sid: string, lane: string, wcId: number): void => ipcRenderer.send("friday:browser-screen", sid, lane, wcId),
+    onScreen: (fn: (ask: { sid: string; lane: string; url: string }) => void): (() => void) => {
+      const h = (_e: unknown, ask: { sid: string; lane: string; url: string }) => fn(ask);
+      ipcRenderer.on("friday:screen-open", h);
+      return () => void ipcRenderer.off("friday:screen-open", h);
+    },
+    onScreenAct: (fn: (act: Record<string, unknown>) => void): (() => void) => {
+      const h = (_e: unknown, act: Record<string, unknown>) => fn(act);
+      ipcRenderer.on("friday:screen-act", h);
+      return () => void ipcRenderer.off("friday:screen-act", h);
     },
   },
   /** The menu bar's panel (desktop-tray.ts, TrayPanel.tsx): how things stand for its mark, its height, opening the window. */
@@ -85,6 +99,11 @@ contextBridge.exposeInMainWorld("fridayDesktop", {
   },
   /** How many things wait on you, on the dock icon; 0 clears it. */
   setBadge: (n: number): void => ipcRenderer.send("friday:badge", n),
+  /**
+   * Friday for Chrome's folder dragged out of the window as the file itself, to drop on a browser's extensions page (Settings ›
+   * Chrome): called from the tile's dragstart.
+   */
+  dragFolder: (folder: string): void => ipcRenderer.send("friday:drag-folder", folder),
   /** The system's folder picker, for where a coding agent works. */
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke("friday:pick-folder"),
   /** The system's open panel for a file, a folder, or either (VS Code's Open, Open File, Open Folder in Code). */

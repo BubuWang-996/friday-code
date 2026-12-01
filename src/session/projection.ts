@@ -472,6 +472,13 @@ export interface MeshState {
 
 /** The team updates kept in the state: enough for any agent's next turn, never the whole history. */
 export const MAX_POSTS = 40;
+/**
+ * The most kept of the lists that only grew with a session (taken-back messages, suggestions, agents' messages): the newest. Only
+ * recent ones are ever looked up (a queued message, a paused mesh), and over a long run each was copied with the whole state at
+ * every turn and every page join (stability audit, 2026-11-30).
+ */
+export const MAX_KEPT = 1000;
+const keepLast = <T>(a: T[]): void => void (a.length > MAX_KEPT && a.splice(0, a.length - MAX_KEPT));
 
 /**
  * The name somebody gave an agent (lane.renamed, or a name it was added under), or null when it only has its tool's: every
@@ -969,7 +976,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       const at = b.replaces !== undefined ? queue.indexOf(b.replaces) : -1;
       if (at >= 0) {
         queue[at] = ev.seq;
-        if (!s.withdrawn.includes(b.replaces!)) s.withdrawn.push(b.replaces!);
+        if (!s.withdrawn.includes(b.replaces!)) s.withdrawn.push(b.replaces!), keepLast(s.withdrawn);
       } else queue.push(ev.seq);
       // Friday's own nudge to keep going is to the agent, not what the session is about: Home's "Right now" read "Keep going: your
       // plan still has 1 step open. Nobody asked you to stop…" (2026-11-04 end-to-end check).
@@ -981,7 +988,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       if (b.mesh) {
         const m = (s.mesh ??= { paused: null, asks: {}, msgs: [] });
         m.msgs.push(ev.seq);
-        if (b.mesh.kind === "task" || b.mesh.board) (m.work ??= []).push(ev.seq);
+        keepLast(m.msgs);
+        if (b.mesh.kind === "task" || b.mesh.board) keepLast((m.work ??= [])), m.work.push(ev.seq);
         if ((b.mesh.kind === "ask" || b.mesh.kind === "task") && !b.mesh.board) m.asks[b.mesh.id] = { id: b.mesh.id, seq: ev.seq, fromLane: b.mesh.fromLane, fromName: b.mesh.fromName, toLane: lane, toName: b.mesh.toName, text: b.text, hop: b.mesh.hop, by: b.mesh.by, ...(b.mesh.kind === "task" ? { task: true } : {}) };
       }
       if (b.fromSuggestion !== undefined) {
@@ -993,6 +1001,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "suggestion":
       noteUpload(s, b.attachments);
       s.suggestions.push({ seq: ev.seq, lane, from: ev.actor, text: b.text, promoted: false, attachments: b.attachments, ...(b.at ? { at: b.at } : {}) });
+      keepLast(s.suggestions);
       break;
     // Kept with its lane. One session-wide list read every ask as one for the main agent: it showed to the wrong driver, and a
     // handoff could give somebody the main wheel on the strength of an ask for an agent they were only allowed to drive.
@@ -1326,6 +1335,12 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // The lane's tool carries on as another of its host's accounts: the header names the one it is on.
       if (s.engines[lane]) s.engines[lane] = { ...s.engines[lane]!, account: b.to };
       break;
+    case "folder.dirs":
+      if (s.engines[lane]) {
+        const { dirs: _was, ...rest } = s.engines[lane]!;
+        s.engines[lane] = { ...rest, ...(b.dirs.length ? { dirs: b.dirs } : {}) };
+      }
+      break;
     case "folder.switched": {
       // The folder moved, so everything working in it is on the new branch: the header, the review card and the agents all
       // read it from here, and kept naming the branch the agent attached on.
@@ -1421,7 +1436,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "instruction.refused":
       s.pendingInstructions = s.pendingInstructions.filter((q) => q !== b.seq);
       for (const l of Object.keys(s.lanePending)) s.lanePending[l] = s.lanePending[l]!.filter((q) => q !== b.seq);
-      if (!s.withdrawn.includes(b.seq)) s.withdrawn.push(b.seq);
+      if (!s.withdrawn.includes(b.seq)) s.withdrawn.push(b.seq), keepLast(s.withdrawn);
       break;
     case "instructions.delivered":
       if (lane === MAIN_LANE) s.pendingInstructions = s.pendingInstructions.filter((q) => !b.seqs.includes(q));

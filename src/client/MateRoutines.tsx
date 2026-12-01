@@ -69,9 +69,11 @@ export function MateRoutines({ identity, lane }: { identity: Identity; lane: str
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   if (!m) return null;
-  const list = m.checkins ?? [];
+  // Its schedules: the routines with a trigger are its wakes (MateWakes.tsx), kept as they are by every save here.
+  const list = (m.checkins ?? []).filter((c) => !c.on);
+  const wakes = (m.checkins ?? []).filter((c) => c.on);
   const save = (next: CheckIn[]) =>
-    api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify({ checkins: next }), headers: { "Content-Type": "application/json" } }).then(() => refreshTeam(identity));
+    api(identity, `/api/teammates/${m.id}`, { method: "PATCH", body: JSON.stringify({ checkins: [...next, ...wakes] }), headers: { "Content-Type": "application/json" } }).then(() => refreshTeam(identity));
   const flip = (c: CheckIn, on: boolean) => (setErr(""), void save(list.map((x) => (x.id === c.id ? { ...x, ...(on ? { off: undefined } : { off: true as const }) } : x))).catch((e: Error) => setErr(e.message)));
   const runNow = (c: CheckIn) => {
     setErr("");
@@ -98,7 +100,7 @@ export function MateRoutines({ identity, lane }: { identity: Identity; lane: str
     <div className="rt">
       <div className="rt-head">
         <p>What {m.name} does on its own, on a schedule, in your time.</p>
-        {list.length > 0 && list.length < MAX_CHECKINS && (
+        {list.length > 0 && list.length + wakes.length < MAX_CHECKINS && (
           <Button size="sm" variant="outline" onClick={() => setEditing(blank())}>
             <PlusIcon className="size-3.5" aria-hidden="true" />
             New routine

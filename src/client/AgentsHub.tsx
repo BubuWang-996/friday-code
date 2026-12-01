@@ -36,7 +36,7 @@ const STATUS: Record<AgentStatus, { icon: IconName | null; word: string }> = {
   done: { icon: "check", word: "Done" },
   ready: { icon: null, word: "Ready" },
 };
-const MODE: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Auto" };
+const MODE: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Full access" };
 /** How a mode is named on a card in a session. */
 let modeNames = (_state: SessionState): Record<EngineMode, string> => MODE;
 // A team's say how far each may go, as the rest of the team's pages do (Arun, 2026-10-28: "really iron out bugs…").

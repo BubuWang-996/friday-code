@@ -4,10 +4,10 @@
  * GitHub Actions (.github/workflows/release.yml).
  */
 import { execFile } from "node:child_process";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, powerMonitor, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, session, shell, systemPreferences } from "electron";
 import { powerSaveBlocker } from "electron";
 import { MAC_CSS, THEME_WATCH, WIN_CSS } from "../desktop-chrome.js";
 import { registerNative } from "../desktop-native.js";
@@ -160,6 +160,67 @@ function setGlass(w: BrowserWindow, on: boolean, theme: "dark" | "light") {
   }
 }
 
+/**
+ * What a page of Friday's may open: a session in a window of its own (client/session-window.ts: Friday's own address with
+ * `window=solo`; Arun, 2026-11-30, mock 2 in Friday Work HQ/product/designs/2026-11-30-sessions-plus), sized for one session, with
+ * the main window's locked-down page settings. Anything else of Friday's stays in the window it was asked from; anything outside
+ * Friday opens in the browser.
+ */
+function sessionWindowOr(own: (u: string) => boolean) {
+  return ({ url: u }: { url: string }) => {
+    if (own(u) && new URL(u).searchParams.get("window") === "solo") {
+      return {
+        action: "allow" as const,
+        overrideBrowserWindowOptions: {
+          width: 1040,
+          height: 820,
+          minWidth: 640,
+          minHeight: 520,
+          title: "Friday",
+          backgroundColor: WINDOW_BG[lastTheme()],
+          show: false,
+          autoHideMenuBar: true,
+          ...(process.platform === "darwin"
+            ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 16, y: 14 } }
+            : { titleBarStyle: "hidden" as const, titleBarOverlay: OVERLAY[lastTheme()] }),
+          webPreferences: { contextIsolation: true, sandbox: true, webviewTag: true, preload: path.join(here, "preload.cjs") },
+        },
+      };
+    }
+    if (!own(u) && /^https?:/.test(u)) void shell.openExternal(u);
+    return { action: "deny" as const };
+  };
+}
+
+/** A session's own window: the main window's rules for what its page may load and open, its chrome, and shown once drawn. */
+function dressSessionWindow(child: BrowserWindow, own: (u: string) => boolean): void {
+  const wc = child.webContents;
+  wc.on("will-attach-webview", (_e, prefs) => {
+    prefs.partition = "persist:preview";
+    prefs.nodeIntegration = false;
+    prefs.nodeIntegrationInSubFrames = false;
+    prefs.sandbox = true;
+    prefs.contextIsolation = true;
+    delete prefs.preload;
+  });
+  wc.setWindowOpenHandler(sessionWindowOr(own));
+  wc.on("did-create-window", (next) => dressSessionWindow(next, own));
+  wc.on("will-navigate", (e, u) => {
+    if (own(u)) return;
+    e.preventDefault();
+    if (/^https?:/.test(u)) void shell.openExternal(u);
+  });
+  wc.on("will-frame-navigate", (e) => {
+    if (refusesFrameNavigation({ isMainFrame: e.isMainFrame, url: e.url, frameUrl: e.frame?.url, frameOrigin: e.frame?.origin, own })) e.preventDefault();
+  });
+  wc.on("did-finish-load", () => {
+    if (onErrorPage(wc)) return;
+    void wc.insertCSS(process.platform === "darwin" ? MAC_CSS : WIN_CSS);
+    void wc.executeJavaScript(THEME_WATCH).catch(() => {});
+  });
+  child.once("ready-to-show", () => child.show());
+}
+
 function open(url: string) {
   if (win && !win.isDestroyed()) {
     if (win.isMinimized()) win.restore();
@@ -247,10 +308,9 @@ function open(url: string) {
   // Friday's own pages stay in the window; anything else (GitHub, a docs link, Friday Team) opens in the browser.
   // Whichever Friday the window is on now: the one it opened on may have been replaced (begin, below).
   const own = (u: string) => !!friday && isOwnUrl(u, friday.url);
-  win.webContents.setWindowOpenHandler(({ url: u }) => {
-    if (!own(u) && /^https?:/.test(u)) void shell.openExternal(u);
-    return { action: "deny" };
-  });
+  win.webContents.setWindowOpenHandler(sessionWindowOr(own));
+  // A session in a window of its own (client/session-window.ts): dressed as this one is.
+  win.webContents.on("did-create-window", (child) => dressSessionWindow(child, own));
   win.webContents.on("will-navigate", (e, u) => {
     if (own(u)) return;
     e.preventDefault();
@@ -421,6 +481,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   // Whether the window is in full screen, asked once by the page as it starts (preload.ts onFullScreen); open() says when it changes.
   ipcMain.handle("friday:is-full-screen", (e) => e.sender === win?.webContents && !!win?.isFullScreen());
+  // A session's own window's "Main window" (client/session-window.ts): the main window brought forward.
+  ipcMain.on("friday:focus-main", () => void (friday && open(friday.url)));
   // The error page's buttons (crash-recovery.ts), for that page in Friday's window only. Copy diagnostics asks Friday's server, which
   // runs in this process and is still up when only the page died; if it doesn't answer, the same report is made here without it.
   ipcMain.handle("friday:recover", async (e, what: unknown): Promise<{ ok: boolean; error?: string }> => {
@@ -453,6 +515,15 @@ else {
   });
   // Another of the app's processes going (the GPU's, a utility's): logged, so a window that went blank or slow has a reason on record.
   app.on("child-process-gone", (_e, d) => logLine(d.reason === "clean-exit" ? "info" : "warn", `The app's ${d.name || d.type} process ${goneWords(d.reason)} (${d.reason}, exit code ${d.exitCode})`));
+  // Friday for Chrome's folder dragged out of the window onto a browser's extensions page, which loads a folder dropped on it in
+  // Developer mode (Arun, 2026-11-30: "make the extension folder easy to find and get on mac and others as well because it is hard
+  // to load unpacked"). Only that folder: one named as Friday puts it, holding the extension's manifest.
+  ipcMain.on("friday:drag-folder", (e, folder: unknown) => {
+    if (!fromApp(e) || typeof folder !== "string" || !path.isAbsolute(folder)) return;
+    if (!["Friday for Chrome", "chrome-extension"].includes(path.basename(folder)) || !existsSync(path.join(folder, "manifest.json"))) return;
+    const icon = nativeImage.createFromPath(path.join(folder, "icons", "48.png"));
+    e.sender.startDrag({ file: folder, icon: icon.isEmpty() ? nativeImage.createFromPath(path.join(folder, "icons", "128.png")) : icon });
+  });
   // Choosing where a coding agent works, in the system's own folder picker: all the page gets back is the path chosen.
   ipcMain.handle("friday:pick-folder", async (e) => {
     if (!win || !fromApp(e)) return null;
@@ -589,9 +660,23 @@ else {
     // The computer waking or unlocking: sleep doesn't hide the page, so its sockets looked open to nothing until their next ping, up
     // to half a minute of "live" over a dead link. Told at once (preload.ts onResume), each open session checks its link now
     // (client/useSession.ts).
+    // How long it slept, in the log beside what a long run did meanwhile (Health, Copy diagnostics).
+    let sleptAt = 0;
+    powerMonitor.on("suspend", () => {
+      sleptAt = Date.now();
+      logLine("info", "The computer went to sleep");
+    });
     const resumed = (why: string) => {
-      logLine("info", `The computer ${why}`);
-      for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("friday:resume");
+      const mins = sleptAt ? Math.round((Date.now() - sleptAt) / 60_000) : null;
+      sleptAt = 0;
+      logLine("info", `The computer ${why}${mins !== null && why.startsWith("woke") ? ` after ${mins} min` : ""}`);
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed()) continue;
+        w.webContents.send("friday:resume");
+        // And drawn again: a window can come back from a sleep showing the frame it had, or a black one, until something moves
+        // (after Orca's wake recovery; Arun, 2026-11-30).
+        setTimeout(() => !w.isDestroyed() && w.webContents.invalidate(), 400);
+      }
     };
     // Hosts (desktop-hosts.ts): their windows, and the switcher's list and presses; tried again at once when the computer wakes.
     const hostsDesk = registerHosts({ appUrl: () => friday?.url ?? null, key: () => friday?.key ?? "", showMain: () => (friday ? (open(friday.url), win) : null), dir: here });

@@ -1,4 +1,5 @@
 import { HostSwitcher } from "./HostSwitcher.js";
+import { openSessionWindow } from "./session-window.js";
 import { ChevronRightIcon, FolderGit2Icon, ListFilterIcon, PinIcon, PlusIcon, SearchIcon, SettingsIcon, LogOutIcon, MoonIcon, SunIcon, XIcon } from "lucide-react";
 import "./working-dot.css";
 import "./sidebar-row-width.css";
@@ -59,7 +60,8 @@ import { useSettledOrder } from "./sidebar-order.js";
 import { shortcut } from "./Shortcuts.js";
 import { choosePlace, CodeCrewToggle, isWorkSid, useWorkSessions } from "./WorkMode.js";
 import { BlobFace } from "./teammate-face.js";
-import { Face, isTeamSid, MateRing, mateStatus, newTeammate, openRoom, openTeammate, ownOf, refreshTeam, RoomDialog, roomNow, roomsOf, RoomFaces, SidebarTeammates, useTeam, useTeamTab, type RoomView } from "./Teammates.js";
+import { ScreenDot } from "./screen-store.js";
+import { Face, isTeamSid, MateRing, mateOn, mateStatus, newTeammate, openRoom, openTeammate, ownOf, refreshTeam, RoomDialog, roomNow, roomsOf, RoomFaces, SidebarTeammates, useTeam, useTeamTab, type RoomView } from "./Teammates.js";
 import { roleWord, rowState } from "./team-status.js";
 import { ALL as ALL_AGENTS, useFocusedAgent } from "./agentFocus.js";
 import { byState, DoneRing, LiveClock, reducedMotion, StateRing, useFlip, useNow, type Presence } from "./presence.js";
@@ -1216,6 +1218,10 @@ function CrewList({ p }: { p: SidebarProps }) {
                   </span>
                   <span className="crew-one">
                     <b>{m.name}</b>
+                    {/* What it is, always beside its name (Arun, 2026-11-30: "i need to show the roles or these crew mates like assistant, engineer etc"). */}
+                    {roleWord(m.role ?? "") && <span className="crew-one-role">{roleWord(m.role ?? "")}</span>}
+                    {/* Browsing now, on its screen (MateScreen.tsx): a quiet dot, no pop-up. */}
+                    <ScreenDot mine={(l) => mateOn(l)?.id === m.id} />
                     {tone && st.line && view.density !== "compact" && (
                       <span className={`crew-one-line s-${tone}`} title={st.line}>
                         {tone === "live" ? <Shine on>{st.line}</Shine> : st.line}
@@ -1582,7 +1588,7 @@ function Group({ fold, label, open: held = true, onToggle, count, status, action
  * in them"): how many threads, the change they carry between them (each row's own +/−, attention.ts rowFactsOf), and its pull
  * requests still open. Never a branch: each thread works on its own.
  */
-function ProjectFacts({ chats, facts, prs }: { chats: readonly RecentSession[]; facts: ReadonlyMap<string, RowFacts>; prs: ReadonlyMap<string, SessionPr> }) {
+function ProjectFacts({ chats, linked = 0, facts, prs }: { chats: readonly RecentSession[]; /** Threads from other repos also working here (linked rows). */ linked?: number; facts: ReadonlyMap<string, RowFacts>; prs: ReadonlyMap<string, SessionPr> }) {
   let added = 0;
   let removed = 0;
   let files = 0;
@@ -1597,7 +1603,7 @@ function ProjectFacts({ chats, facts, prs }: { chats: readonly RecentSession[]; 
   return (
     <>
       {/* The count is at the row's end already (kit experiment, "less secondary text"); an empty project still says so. */}
-      {!n && <span>No threads yet</span>}
+      {!n && !linked && <span>No threads yet</span>}
       {/* No lines added and removed under a project (Arun, 2026-11-28: "get rid of the diff thing under the project"). */}
       {open > 0 && (
         <span className="sb-card-fact" title={`${open} pull request${open === 1 ? "" : "s"} open from its threads`}>
@@ -1982,7 +1988,8 @@ function SessionsList({ p }: { p: SidebarProps }) {
   };
   const chatMenu = (r: RecentSession): MenuItem[] => [
     ...prItems(r.sid),
-    { label: "Open in new tab", icon: "external", onSelect: () => window.open(`/?session=${encodeURIComponent(r.sid)}&invite=${encodeURIComponent(r.invite)}`, "_blank") },
+    // In a window of its own (session-window.ts), ⌘⇧N on the open one: the desktop app refused the tab this used to open.
+    { label: "Open in new window", icon: "external", ...(r.sid === p.activeSid ? { hint: "⌘⇧N" } : {}), onSelect: () => openSessionWindow(r.sid, r.invite) },
     // Said in the app's notice, not an alert that froze the page; and not offered where it can't be done (Arun, 2026-10-28: "TEST EVERYTHING… EVERY INTERACTION, EVERY VISUAL").
     canFork(p.attention.crews.get(r.sid), isLocal()) ? { label: "Fork session", icon: "gitFork", onSelect: () => void forkSession(r.sid, r.invite).then((e) => e && sayNotice(e)) } : null,
     // The rest handed on, to your crew or a crew room (Code and Crew, connected, 2026-11-13).
@@ -2037,9 +2044,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
     },
   ];
 
-  const row = (r: RecentSession, compact = false, quiet?: string, group?: string) => (
+  const row = (r: RecentSession, compact = false, quiet?: string, group?: string, linkedFrom?: string) => (
     <ChatRow
-      key={r.sid}
+      key={linkedFrom ? `linked:${r.sid}` : r.sid}
+      {...(linkedFrom ? { linkedFrom } : {})}
       r={r}
       {...(quiet ? { quiet } : {})}
       me={p.identity.name}
@@ -2102,6 +2110,20 @@ function SessionsList({ p }: { p: SidebarProps }) {
     }
   };
 
+  // A thread that works in more than one repo (a multi-repo session, or lanes in different folders) is filed under its first, its
+  // home, and listed under each of the others too, as a linked row at the end of that repo's card (Arun, 2026-11-30, mock B). Not
+  // while it waits in Needs you, where it shows once.
+  const linkedBy = new Map<string, RecentSession[]>();
+  for (const r of sorted) {
+    const home = r.repos?.[0];
+    if (!home || inNeeds.has(r.sid)) continue;
+    for (const u of r.repos!.slice(1)) {
+      if (u.made || u.name === home.name) continue;
+      const l = linkedBy.get(u.name) ?? [];
+      if (!l.includes(r)) l.push(r);
+      linkedBy.set(u.name, l);
+    }
+  }
   // Sessions that work in a repo are filed under its name, not under Recent. Projects win.
   const repoGroups = (() => {
     const by = new Map<string, { name: string; chats: RecentSession[] }>();
@@ -2115,7 +2137,9 @@ function SessionsList({ p }: { p: SidebarProps }) {
     }
     // A folder Friday made for one session ("ask-clean-out-folder-2") is no group of its own: its session stays in Recent until a
     // second one works there (audit CODE-20 A, Arun 2026-11-04: one-session groups with letter tiles fragmented the list).
-    return [...by.values()].filter((g) => g.chats.length > 1 || !g.chats[0]!.repos?.[0]?.made);
+    // A repo whose only threads started elsewhere still has its card, holding their linked rows.
+    for (const name of linkedBy.keys()) if (!by.has(name)) by.set(name, { name, chats: [] });
+    return [...by.values()].filter((g) => (g.chats.length === 0 ? linkedBy.has(g.name) : g.chats.length > 1 || !g.chats[0]!.repos?.[0]?.made));
   })();
   const filed = new Set(repoGroups.flatMap((g) => g.chats.map((c) => c.sid)));
   // Each folder's project as its Manager reads it: where it is, how many threads run there, how many wait on you.
@@ -2261,10 +2285,10 @@ function SessionsList({ p }: { p: SidebarProps }) {
           </>
         }
         fold={id}
-        count={g.chats.length}
+        count={g.chats.length || undefined}
         status={<GroupState words working={g.chats.filter((c) => p.attention.working.has(c.sid)).length} needs={loose.filter((c) => needSet.has(c.sid) && c.repos?.[0]?.name === g.name).length} />}
         drag={dragSection(id)}
-        facts={<ProjectFacts chats={g.chats} facts={p.attention.facts} prs={p.attention.prs} />}
+        facts={<ProjectFacts chats={g.chats} linked={linkedBy.get(g.name)?.length ?? 0} facts={p.attention.facts} prs={p.attention.prs} />}
         strip={(() => {
           // Its Captain's strip (Arun, 2026-11-24: the B layout, "maybe i want this layout design", then "B strip, keep the bar").
           const m = managerFor(mgr.managers, { name: g.name, folder: mgrProjects.get(g.name)?.folder });
@@ -2300,6 +2324,7 @@ function SessionsList({ p }: { p: SidebarProps }) {
         }
       >
         <CardRows rows={g.chats} row={(x) => row(x, false, undefined, g.name)} active={p.activeSid} />
+        {(linkedBy.get(g.name) ?? []).map((x) => row(x, false, undefined, g.name, folderName({ name: x.repos![0]!.name, path: "" })))}
       </Group>,
     );
   }
@@ -2622,9 +2647,17 @@ function ChatRow({
   picked = false,
   onPick,
   inCard = false,
+  linkedFrom,
 }: {
   /** On its project's card, which names the folder: the row says what differs, not the folder again (Arun, 2026-11-27, the mock). */
   inCard?: boolean;
+  /**
+   * Shown on the card of a repo it also works in, not its own (Arun, 2026-11-30: "list the multi-repo thread under each project in
+   * the sidebar too", mock B in Friday Work HQ/product/designs/2026-11-30-sessions-plus/sidebar-repos.html): its home's name. A
+   * quieter row at the card's end: its live ring, dimmed, the home named at its end with a link; it opens the same thread, but the
+   * row on its home card is the one marked open, carried or scrolled to.
+   */
+  linkedFrom?: string;
   /** Its latest pull request and whether it merged (attention.ts SessionPr): a finished row with one says where it stands. */
   pr?: SessionPr | null;
   /** Picked with others, to act on together (SessionList's pickWith). */
@@ -2662,6 +2695,11 @@ function ChatRow({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [ctx, setCtx] = useState<{ x: number; y: number } | null>(null);
+  // A linked row is never the one marked open: its home row is.
+  if (linkedFrom) active = false;
+  // On its home row, the other repos it works in as small tiles (mock B), so a glance says it reaches beyond this card.
+  const home = r.repos?.[0]?.name;
+  const also = linkedFrom ? [] : [...new Set((r.repos ?? []).slice(1).filter((u) => !u.made && u.name !== home).map((u) => folderName({ name: u.name, path: "" })))];
   // Ticks a minute at a time, for "no update in 14m" and when a quiet agent's ring turns dashed.
   const now = useNow(30_000);
   const quietRing = working && !needs && crewQuiet(crew, now) && working.heardAt ? quietFor(working.heardAt, now) : undefined;
@@ -2689,9 +2727,9 @@ function ChatRow({
   return (
     <div
       ref={ref}
-      className="dass-row sb-row"
-      data-sid={r.sid}
-      data-flip={`${compact ? "n" : "l"}:${r.sid}`}
+      className={`dass-row sb-row${linkedFrom ? " sb-linked" : ""}`}
+      {...(linkedFrom ? { "data-linked-sid": r.sid } : { "data-sid": r.sid })}
+      data-flip={`${linkedFrom ? `k${linkedFrom}` : compact ? "n" : "l"}:${r.sid}`}
       data-active={active}
       data-unread={unread || undefined}
       data-menu={menuOpen || !!ctx}
@@ -2702,7 +2740,7 @@ function ChatRow({
       role="button"
       tabIndex={0}
       aria-current={active ? "page" : undefined}
-      draggable={!renaming}
+      draggable={!renaming && !linkedFrom}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, r.sid);
         e.dataTransfer.effectAllowed = "move";
@@ -2728,7 +2766,7 @@ function ChatRow({
         e.preventDefault();
         setCtx({ x: e.clientX, y: e.clientY });
       }}
-      title={r.alias ? `${label} (${r.title})` : label}
+      title={linkedFrom ? `${label}: started in ${linkedFrom}, works here too` : r.alias ? `${label} (${r.title})` : label}
     >
       {ctx && <ContextMenu at={ctx} items={menu} onClose={() => setCtx(null)} />}
       <div className="flex min-w-0 items-center gap-2">
@@ -2743,10 +2781,23 @@ function ChatRow({
         </span>
         {/* The whole title line up to the time, opened at the name's start with the caret at its end (audit CODE-25, Arun 2026-11-04:
             a 135px field in a 260px row, scrolled to "tor the pricing table"). */}
-        {renaming ? <InlineEdit className="sb-rename" value={label} onSave={onRename} onCancel={onCancelRename} caretAtEnd /> : <span className="dass-row-title">{label}{unread && <span className="sr-only">, new since you looked</span>}{picked && <span className="sr-only">, selected</span>}</span>}
+        {renaming && !linkedFrom ? <InlineEdit className="sb-rename" value={label} onSave={onRename} onCancel={onCancelRename} caretAtEnd /> : <span className="dass-row-title">{label}{linkedFrom && <span className="sr-only">, from {linkedFrom}</span>}{unread && <span className="sr-only">, new since you looked</span>}{picked && <span className="sr-only">, selected</span>}</span>}
         {/* No count beside the ring (Arun, 2026-11-03: "get rid of the 3 next to the ring"): the line under the name says "3 working". */}
         {!renaming && <span className="sb-row-gap" aria-hidden="true" />}
         {!compact && <SessionPrBadge urls={prs} />}
+        {/* Its agent works in a Docker sandbox (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */}
+        {!renaming && r.sandbox && (
+          <span className="sb-sandbox" title="Runs in a Docker sandbox">
+            <Icon name="box" size={12} />
+            <span className="sr-only">, in a sandbox</span>
+          </span>
+        )}
+        {!renaming && also.length > 0 && (
+          <span className="sb-also" title={`Also works in ${also.join(", ")}`}>
+            {also.slice(0, 2).map((n) => <RepoTile key={n} name={n} />)}
+            {also.length > 2 && <span className="sb-also-more">+{also.length - 2}</span>}
+          </span>
+        )}
         {/* How long it has stood as it does (Herdr's per-row timer, 2026-11-01): waiting on you, working, or finished; else when
             you last opened it. Said in full on hover. */}
         {/* The time and, on hover, the row's actions share one slot of a fixed width, so the name never changes length as the
@@ -2757,7 +2808,12 @@ function ChatRow({
               "now" for a minute and then moved a minute at a time (spec 13, "Where it sits still" 1). */}
           {/* No time on the row (Arun, 2026-11-28: "get rid of the time stamp"): its coding tools in its place, up to four and +N; on
               hover they give way to the pin and ⋯ in the same slot, as the time did (dass-row-time), never pushed aside. */}
-          {crew && crew.agents.length > 0 && <CrewTools className="dass-row-time sb-where-tools sb-end-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
+          {linkedFrom ? (
+            <span className="dass-row-time sb-linked-from" aria-hidden="true">
+              <Icon name="link" size={11} />
+              <span className="truncate">{linkedFrom}</span>
+            </span>
+          ) : crew && crew.agents.length > 0 && <CrewTools className="dass-row-time sb-where-tools sb-end-tools" agents={crew.agents.map((x) => ({ key: x.lane, tool: x.tool, face: x.face }))} names={crew.agents.map((x) => agentWord(x.name.replace(/^[^']+'s /, ""), x.tool))} label={crew.agents.map((x) => `${agentWord(x.name.replace(/^[^']+'s /, ""), x.tool)}: ${x.state === "working" ? liveWords(x) : x.word}`).join(", ")} />}
           {!renaming && <span className="dass-row-act shrink-0">
             <button
               type="button"

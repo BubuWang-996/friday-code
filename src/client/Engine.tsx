@@ -1,6 +1,7 @@
 import { agentLook, laneLabel } from "./handoff-ui.js";
+import { SymbolArea } from "./SymbolPop.js";
 import { StateRing } from "./presence.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { attributionOf } from "../attribution.js";
 import { parseRepo } from "../runner/repo.js";
 import type { FolderInfo } from "../runner/workspace.js";
@@ -504,7 +505,7 @@ export function ConnectDialog({
                   {MODES.map((m) => (
                     // A mode the tool can't be held to is shown, greyed, with why (types.ts TOOL_MODES), never picked and then refused.
                     <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} aria-label={m.label} title={modeRefusal(tool || undefined, m.id) ?? blurbFor(m, tool ?? "")} disabled={!!modeRefusal(tool || undefined, m.id)} data-risky={(m.id === "full" && shares) || undefined} className={mode === m.id ? "on" : ""} onClick={() => setMode(m.id)}>
-                      {m.id === "full" && <Icon name="zap" size={11} />}
+                      {m.id === "full" && <Icon name="shield" size={11} />}
                       {m.id === "plan" ? "Read" : m.id === "full" ? "Full" : m.label}
                     </button>
                   ))}
@@ -634,6 +635,17 @@ function laneRing(state: SessionState, lane: string): "working" | "needs" | "err
 /** The Changes panel's chip for every agent's changes together. */
 const EVERYONE = "*";
 
+/** The Changes panel's diffs with name lookup (SymbolPop.tsx) where the session can be asked; as they are otherwise. */
+function WithSymbols({ ship, lane, children }: { ship?: { sid: string; invite: string } | undefined; lane: string | null; children: ReactNode }) {
+  return ship ? (
+    <SymbolArea sid={ship.sid} invite={ship.invite} lane={lane ?? undefined}>
+      {children}
+    </SymbolArea>
+  ) : (
+    <>{children}</>
+  );
+}
+
 export function FilesPanel({
   state,
   onClose,
@@ -732,7 +744,8 @@ export function FilesPanel({
       )}
       <div className="doc-scroll files-scroll">
         {d && d.files.length ? (
-          <>
+          // ⌘-click or F12 on a name in a diff: where it is defined and used (SymbolPop.tsx).
+          <WithSymbols ship={ship} lane={current}>
             <div className="files-bar dp-sum">
               {/* Whose machine, which folder and which commit this is against
                   were all written out above the files. The session header
@@ -773,7 +786,7 @@ export function FilesPanel({
             ) : (
               <DiffCard files={d.files} compact panel hideTitle attribution={attribution} {...(ship && current ? { review: { send: ship.send, via: reviewVia(state, ship.me, current), lane: current } } : {})} />
             )}
-          </>
+          </WithSymbols>
         ) : (
           <div className="dp-empty">
             <span className="dp-empty-icon">

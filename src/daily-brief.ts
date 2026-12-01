@@ -263,6 +263,8 @@ const runStatus = (state: SessionState, lane: string) => (lane === MAIN_LANE ? s
 
 /** Whether a check-in runs later today (after `now`), and at what time. */
 function checkInLaterToday(c: CheckIn, now: number): string | null {
+  // A wake has no time: it comes when what it watches happens.
+  if (c.on) return null;
   const w = wallClock(now, c.tz);
   if (c.every === "hourly") return "every hour";
   if (c.every === "weekdays" && (w.weekday === 0 || w.weekday === 6)) return null;

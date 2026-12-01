@@ -1,3 +1,4 @@
+import type { ArtifactDraft } from "../step-words.js";
 import { baseNote } from "../baseline.js";
 import { ownPlan, refusal, whoseWork } from "../own-plan.js";
 import { slowly } from "../slow.js";
@@ -26,12 +27,13 @@ import { accessCommand, type SessionCore } from "../session/core.js";
 import { CUT_OFF_CHECK, cutOffBefore, handoffBrief } from "../handoff.js";
 import { startCheckpoint } from "../rewind.js";
 import { shellSeconds } from "../runner/repo-read.js";
-import { BROWSER_NOTE, TEAM_CODE_NOTE, TEAM_WORK_NOTE, taskMode, WORK_NOTE, type TaskMode } from "./work.js";
+import { BROWSER_NOTE, TEAM_CODE_NOTE, teamWorkNote, taskMode, WORK_NOTE, type TaskMode } from "./work.js";
 import { capReason, modeLine } from "./mode-note.js";
 import { envNamesOnly } from "../runner/git.js";
 import type { AppendGuard, SessionStore } from "../session/store.js";
 import { hideSecretsIn, withShieldNote } from "../secrets.js";
 import { localEdition } from "../local-edition.js";
+import type { MateApps } from "../mate-apps.js";
 import { isOwnModel, ownModelParts } from "../own-model-id.js";
 import {
   CLI_ID,
@@ -219,6 +221,11 @@ const HELD_DIFF_S = 15 * 60;
 export interface MateNote {
   note: string;
   preamble: { key: string; text: string; always?: true }[];
+  /**
+   * The apps it was given, by connection id, at a level (mate-apps.ts): sent with each turn, so its tool is handed only those.
+   * Absent: every app, as before apps were given one by one.
+   */
+  apps?: MateApps;
 }
 
 export interface RunnerParams {
@@ -228,8 +235,14 @@ export interface RunnerParams {
   mode: string;
   /** The mode its host picked by hand, when `mode` was chosen automatically for the host's own work. */
   handMode?: string;
-  /** Auto without the go-ahead list (EngineInfo.fullAccess). */
+  /** Full access (EngineInfo.fullAccess). */
   fullAccess?: boolean;
+  /** Held to the go-ahead list though it is nobody's crew mate: a Captain's own agent (EngineInfo.guarded). */
+  guarded?: boolean;
+  /** Its tool runs in a Docker sandbox (EngineInfo.sandbox). */
+  sandbox?: { network: boolean };
+  /** The folders beside its own it works in (EngineInfo.dirs). */
+  dirs?: string[];
   cwd: string;
   /** The folder `cwd` is a separate copy of, when it is one. */
   copyOf?: string;
@@ -411,6 +424,13 @@ const offlineGraceMs = () => Number(process.env.FRIDAY_OFFLINE_GRACE_MS ?? 20_00
 const DROPPED = new Set(["disconnected", "shutdown", "replaced"]);
 /** How recently a Friday run cut off by a restart may have been working for it to carry on by itself when the session is opened. */
 const CARRY_ON_MS = 30 * 60_000;
+
+
+/** A runner's folders beside its own, as it says them: paths only, at most 8, each at most 400 characters. */
+function cleanDirs(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((d): d is string => typeof d === "string" && d.length > 0 && d.length <= 400 && !/[\x00-\x1f]/.test(d)))].slice(0, 8);
+}
 
 export class EngineHub {
   private hosts = new Map<string, LaneHost>();
@@ -862,6 +882,9 @@ export class EngineHub {
       mode,
       ...(handMode ? { handMode } : {}),
       ...(p.fullAccess && mode === "full" ? { fullAccess: true as const } : {}),
+      ...(p.guarded && mode === "full" ? { guarded: true as const } : {}),
+      ...(p.sandbox ? { sandbox: { network: !!p.sandbox.network } } : {}),
+      ...(cleanDirs(p.dirs).length ? { dirs: cleanDirs(p.dirs) } : {}),
       ...(p.branch ? { branch: p.branch.slice(0, 100) } : {}),
       ...(resumeId && sameTool ? { resumedFrom: { id: resumeId, title: (p.resumeTitle || "an earlier session").slice(0, 120), messages: Math.max(0, Math.min(100_000, Number(p.resumeMessages) || 0)) } } : {}),
       node: this.node,
@@ -912,6 +935,8 @@ export class EngineHub {
     const effort = effortReset ? undefined : laneEffort(state, lane, tool);
     const attached: Record<string, unknown> = { kind: "attached", lane, laneName, ...(imported ? { imported: true } : {}), ...(system ? { system } : {}), ...(effort ? { effort } : {}) };
     if (host.work) attached.work = true;
+    // A crew mate's apps, so the CLI kept warm for its first turn is started with only those (mate-apps.ts).
+    if (host.mateApps) attached.apps = host.mateApps;
     // Told that this server acknowledges turn ends, so the runner keeps each until it is (an older server never says so).
     if (host.acks) attached.acks = true;
     host.sendRaw(attached);
@@ -1644,7 +1669,7 @@ class LaneHost {
         this.taskMode = taskMode(texts, attachments ?? [], this.taskMode);
         this.turnWork = this.taskMode === "work";
         if (this.taskMode !== this.modeTold) {
-          modeNote = `${this.taskMode === "work" ? TEAM_WORK_NOTE : TEAM_CODE_NOTE}\n\n`;
+          modeNote = `${this.taskMode === "work" ? teamWorkNote() : TEAM_CODE_NOTE}\n\n`;
           this.modeTold = this.taskMode;
         }
       }
@@ -1758,6 +1783,8 @@ class LaneHost {
 
   /** A Work session (SessionOptions.work), as its options said when the note was last made: sent with each turn to the runner. */
   work = false;
+  /** A crew mate's apps (MateNote.apps), as its note said when last made: sent with each turn to the runner. Undefined: every app. */
+  mateApps: MateApps | undefined;
 
   /**
    * Conversations this session continues that this CLI is not the one
@@ -1799,6 +1826,7 @@ class LaneHost {
     // Or a crew mate brought into a coding session as one of its lanes (crew-code.ts; Code and Crew, connected): never its main lane.
     const mate = state.options.team || this.lane !== MAIN_LANE ? await this.teammate?.().catch(() => null) : null;
     this.matePreamble = mate?.preamble ?? [];
+    this.mateApps = mate?.apps;
     if (mate) system = [system, "", mate.note].join("\n");
     if (!agent?.instructions?.trim()) return system;
     return [system, "", `You are working as the agent "${agent.name}". Follow its instructions for everything you do in this session:`, agent.instructions.trim()].join("\n");
@@ -1817,6 +1845,7 @@ class LaneHost {
       this.stopSent = false;
       const msg: Record<string, unknown> = { kind: "turn", id, prompt, system, attachments, ...(approval ? { approval } : {}), ...(command ? { command } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), ...(checkpoint ? { checkpoint: true } : {}), ...(again ? { again: true } : {}) };
       if (this.work || (this.turnWork && command === undefined)) msg.work = true;
+      if (this.mateApps) msg.apps = this.mateApps;
       this.sendRaw(msg);
     });
   }
@@ -1922,6 +1951,7 @@ class LaneHost {
       body?: unknown;
       text?: unknown;
       channel?: unknown;
+      art?: unknown;
       id?: unknown;
       outcome?: unknown;
       error?: unknown;
@@ -1935,6 +1965,9 @@ class LaneHost {
       from?: unknown;
       windows?: unknown;
       sha?: unknown;
+      state?: unknown;
+      step?: unknown;
+      dirs?: unknown;
     };
     try {
       m = JSON.parse(String(raw));
@@ -1953,6 +1986,14 @@ class LaneHost {
     }
     // Arrives once, just after attaching, and so has no turn in flight.
     if (m.kind === "imported") return void this.onImported(m).catch((e) => console.error("[engine] imported:", e)).finally(() => this.openGate());
+    // The folders beside its own it works in, changed while it runs (Runner.setDirs): kept on the lane, so the sidebar lists its
+    // thread under each of their projects.
+    if (m.kind === "dirs" && Array.isArray(m.dirs)) {
+      const dirs = cleanDirs(m.dirs);
+      if (JSON.stringify(dirs) === JSON.stringify(this.info.dirs ?? [])) return;
+      this.info = { ...this.info, ...(dirs.length ? { dirs } : { dirs: undefined }) };
+      return void this.append({ type: "folder.dirs", dirs }).catch((e) => console.error("[engine] dirs:", e));
+    }
     // The CLI couldn't find the conversation it was continuing and starts a fresh one: from here on it has to be told that
     // conversation the way any other lane is, or it carries on with no history at all.
     if (m.kind === "resume.lost") return void (this.info = { ...this.info, resumedFrom: undefined });
@@ -1979,11 +2020,17 @@ class LaneHost {
       waiting?.(typeof m.output === "string" ? m.output : "");
       return;
     }
+    // What its tool is doing in the person's terminal, from its hooks (runner/tool-hooks.ts): passed to the page, never logged.
+    if (m.kind === "live") {
+      const state = m.state === "working" || m.state === "waiting" || m.state === "ready" ? m.state : null;
+      return void this.bus.publish(this.sid, { kind: "live", state, ...(state && typeof m.step === "string" ? { step: m.step.slice(0, 60) } : {}), at: Date.now(), ...(this.lane !== MAIN_LANE ? { lane: this.lane } : {}) }).catch(() => {});
+    }
     if (m.kind === "delta" && this.turn && typeof m.text === "string") {
       // A step it is still writing out ("tool") is a status, not its words: never part of its draft.
       const channel = m.channel === "reasoning" || m.channel === "tool" ? m.channel : "text";
       if (channel === "text") this.draft = (this.draft + m.text).slice(-MAX_TEXT);
-      void this.bus.publish(this.sid, { kind: "delta", text: m.text.slice(0, MAX_DELTA), channel, ...(this.lane !== MAIN_LANE ? { lane: this.lane } : {}) }).catch(() => {});
+      const art = channel === "tool" ? cleanArt(m.art) : null;
+      void this.bus.publish(this.sid, { kind: "delta", text: m.text.slice(0, MAX_DELTA), channel, ...(art ? { art } : {}), ...(this.lane !== MAIN_LANE ? { lane: this.lane } : {}) }).catch(() => {});
     } else if (m.kind === "event" && (this.turn || !this.info.tool || (m.body as { type?: unknown } | undefined)?.type === "agent.diff")) {
       const body = cleanBody(m.body);
       if (body?.type === "agent.message") {
@@ -2059,7 +2106,7 @@ class LaneHost {
     try {
       const a = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
       const r = await mesh.call(this.sid, this.lane, typeof tool === "string" ? tool.slice(0, 80) : "", a, stop.signal);
-      const result: Record<string, unknown> = { kind: "mesh.result", id, output: r.output, ...(r.isError ? { isError: true } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.computer ? { computer: r.computer } : {}) };
+      const result: Record<string, unknown> = { kind: "mesh.result", id, output: r.output, ...(r.isError ? { isError: true } : {}), ...(r.capture ? { capture: r.capture } : {}), ...(r.computer ? { computer: r.computer } : {}), ...(r.goAhead ? { goAhead: r.goAhead } : {}) };
       if (r.content) result.content = r.content;
       this.sendRaw(result);
     } finally {
@@ -2402,8 +2449,11 @@ function cleanBody(raw: unknown): EventBody | null {
       const patch = s(f.patch, Math.max(0, Math.min(80_000, budget)));
       budget -= patch.length;
       const from = status === "renamed" ? s(f.from, 400) : "";
+      // The other folder it is in (DiffFile.repo, multi-repo): dropped here, every repository's files read as the lane's own, under
+      // one name and one Commit (Arun, 2026-11-30, mock 3).
+      const repo = s(f.repo, 600);
       // An older runner sends a .env's patch as it is: its values are taken out here, before anyone in the room sees it.
-      return [envNamesOnly({ path: s(f.path, 400), status, ...(from ? { from } : {}), additions: Number(f.additions) || 0, deletions: Number(f.deletions) || 0, patch, ...(f.truncated || patch.length < String(f.patch ?? "").length ? { truncated: true } : {}) })];
+      return [envNamesOnly({ path: s(f.path, 400), status, ...(from ? { from } : {}), ...(repo ? { repo } : {}), additions: Number(f.additions) || 0, deletions: Number(f.deletions) || 0, patch, ...(f.truncated || patch.length < String(f.patch ?? "").length ? { truncated: true } : {}) })];
     });
     // Names only, as many as a commit takes (see folder.commit).
     const more = (Array.isArray(b.more) ? b.more : []).slice(0, 500).flatMap((p: unknown) => (typeof p === "string" && p ? [s(p, 400)] : []));
@@ -2427,4 +2477,35 @@ export function autoAllow(state: SessionState, lane: string, items: readonly str
   if (o.held || o.levelAsks || !items.length || !items.every((i) => allowedCommand(state, i, lane))) return null;
   if (roleOf(state, hostId) !== "owner") return null;
   return items.every((i) => allowedCommand(state, i)) ? "advance" : "task";
+}
+
+/** An artifact pointer from a runner (step-words.ts ArtifactDraft), checked field by field: anything else is dropped. */
+export function cleanArt(x: unknown): ArtifactDraft | null {
+  if (!x || typeof x !== "object") return null;
+  const a = x as Record<string, unknown>;
+  const act = a.act === "make" || a.act === "edit" || a.act === "note" ? a.act : null;
+  const ref = typeof a.ref === "string" ? a.ref.slice(0, 200) : "";
+  if (!act || !ref) return null;
+  return { act, ref, ...(typeof a.kind === "string" ? { kind: a.kind.slice(0, 12) } : {}), ...(typeof a.find === "string" ? { find: a.find.slice(0, 2000) } : {}), ...(typeof a.typing === "string" ? { typing: act === "make" ? a.typing.slice(0, 120_000) : a.typing.slice(-600) } : {}), ...(a.cell && typeof a.cell === "object" && typeof (a.cell as { row?: unknown }).row === "string" && typeof (a.cell as { column?: unknown }).column === "string" ? { cell: { row: String((a.cell as { row: string }).row).slice(0, 200), column: String((a.cell as { column: string }).column).slice(0, 200) } } : {}), ...cleanArtLive(a) };
+}
+
+/** A draft's parts for drawing it as the thing itself (step-words.ts ArtifactDraft view, edits, replace, content), each checked and capped. */
+function cleanArtLive(a: Record<string, unknown>): Partial<ArtifactDraft> {
+  const s = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+  const out: Partial<ArtifactDraft> = {};
+  if (a.view && typeof a.view === "object") {
+    const v = a.view as Record<string, unknown>;
+    const c = v.chart && typeof v.chart === "object" ? (v.chart as Record<string, unknown>) : null;
+    const view: NonNullable<ArtifactDraft["view"]> = {};
+    if (s(v.view, 20)) view.view = s(v.view, 20);
+    if (s(v.groupBy, 200)) view.groupBy = s(v.groupBy, 200);
+    if (s(v.dateCol, 200)) view.dateCol = s(v.dateCol, 200);
+    if (c) view.chart = { ...(s(c.x, 200) ? { x: s(c.x, 200) } : {}), ...(Array.isArray(c.y) ? { y: c.y.filter((y): y is string => typeof y === "string").slice(0, 8).map((y) => y.slice(0, 200)) } : {}), ...(s(c.type, 10) ? { type: s(c.type, 10) } : {}) };
+    if (Object.keys(view).length) out.view = view;
+  }
+  if (Array.isArray(a.edits)) out.edits = a.edits.filter((e): e is { find: string; replace: string } => !!e && typeof e.find === "string" && typeof e.replace === "string").slice(0, 200).map((e) => ({ find: e.find.slice(0, 120_000), replace: e.replace.slice(0, 120_000) }));
+  if (typeof a.replace === "string") out.replace = a.replace.slice(0, 120_000);
+  if (typeof a.open === "boolean") out.open = a.open;
+  if (typeof a.content === "string") out.content = a.content.slice(0, 120_000);
+  return out;
 }

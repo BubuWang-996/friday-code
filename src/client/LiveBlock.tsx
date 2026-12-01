@@ -81,8 +81,9 @@ const panZoom = (big: boolean) =>
  * separation on Friday's own cards (the dataviz reference eight, which Friday's tool colours already come from).
  */
 const THEME = {
-  dark: { fg: "#ededed", muted: "#a0a0a0", surface: "#2d2d2d", raised: "#333336", border: "#3a3a3a", grid: "rgba(255,255,255,.07)", accent: "#4fd1a1", good: "#3fb67b", warn: "#f2b453", bad: "#ff7b72", inverse: "#131315", series: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"] },
-  light: { fg: "#18181b", muted: "#55555e", surface: "#ebebef", raised: "#ffffff", border: "#c6c6cf", grid: "rgba(17,17,24,.08)", accent: "#0b6c55", good: "#126c34", warn: "#855500", bad: "#b0331f", inverse: "#ffffff", series: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"] },
+  // Friday's own neutrals (2026-11-30): the cool lavender-grey tiles and their strong edges read as another app inside the chat.
+  dark: { fg: "#ededed", muted: "#a0a0a0", surface: "#232324", raised: "#2b2b2c", border: "#333335", grid: "rgba(255,255,255,.06)", accent: "#4fd1a1", good: "#3fb67b", warn: "#f2b453", bad: "#ff7b72", inverse: "#131315", series: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"] },
+  light: { fg: "#18181b", muted: "#5c5b57", surface: "#f5f4f1", raised: "#ffffff", border: "#e2e0db", grid: "rgba(17,17,24,.06)", accent: "#0b6c55", good: "#126c34", warn: "#855500", bad: "#b0331f", inverse: "#ffffff", series: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"] },
 };
 type Theme = (typeof THEME)["dark"];
 
@@ -329,6 +330,38 @@ function LiveFrame({ kind, code, tall, exporter }: { kind: LiveKind; code: strin
   );
 }
 
+/** What has arrived of a page or drawing, safe to draw: no tag cut in half, no script (none would run here anyway). */
+export function draftOf(code: string): string {
+  let c = code;
+  const lt = c.lastIndexOf("<");
+  if (lt > c.lastIndexOf(">")) c = c.slice(0, lt);
+  return c.replace(/<script\b[\s\S]*?(?:<\/script>|$)/gi, "").replace(/<!doctype[^>]*>/i, "");
+}
+
+/**
+ * A page or drawing as it is being written: one frame, made once, handed what has arrived a few times a second, so it grows in
+ * place rather than flickering through a new frame for every word. The finished block takes over in a frame of its own (LiveFrame).
+ */
+function DraftFrame({ kind, code }: { kind: LiveKind; code: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const dark = isDark();
+  const doc = useMemo(
+    () => liveDocument("html", `<div id="fd"></div><script>addEventListener("message",function(e){var d=e.data;if(e.source===parent&&d&&d.type==="friday-draft")document.getElementById("fd").innerHTML=d.html})</script>`, dark),
+    [dark],
+  );
+  const latest = useRef(code);
+  latest.current = code;
+  useEffect(() => {
+    if (!loaded) return;
+    const put = () => frame.current?.contentWindow?.postMessage({ type: "friday-draft", html: kind === "svg" ? draftOf(latest.current).replace(/(<svg\b[^>]*)>/i, '$1 style="max-width:100%;height:auto">') : draftOf(latest.current) }, "*");
+    put();
+    const t = setInterval(put, 150);
+    return () => clearInterval(t);
+  }, [loaded, kind]);
+  return <iframe ref={frame} className="live-frame live-draft" title="Drawing" sandbox="allow-scripts" name={doc} src="/api/frame" onLoad={() => setLoaded(true)} style={{ colorScheme: dark ? "dark" : "light" }} />;
+}
+
 /** A name for the file, from what the visual calls itself (its <title>, first heading or diagram title), else what it is. */
 function fileName(kind: LiveKind, code: string): string {
   const said =
@@ -424,15 +457,28 @@ function LiveBlockDrawn({ code, language, isIncomplete }: CustomRendererProps) {
   // While it is written, the same box it will be drawn in, at the height the drawing starts from: the block keeps one shape
   // from its first line to the finished drawing, and only eases to its own height at the end. A short note that became a
   // taller frame that became the drawing jumped twice.
+  // A page or a drawing is drawn as it arrives, into one frame that stays (DraftFrame; spec 18, Arun, 2026-11-30: "letting the
+  // coding tools them self display whatever they do on the chat"); a diagram only once whole, as half of one doesn't parse.
   if (isIncomplete) {
     return (
       <div className="live-block drawing">
         {head(false)}
         <div className="live-stage" style={{ height: startHeight(kind) }}>
-          <div className="live-loading" aria-hidden />
-          <div className="live-wait" role="status">
-            <span className="spinner tiny" /> Drawing it as it's written…
-          </div>
+          {kind === "mermaid" ? (
+            <>
+              <div className="live-loading" aria-hidden />
+              <div className="live-wait" role="status">
+                <span className="spinner tiny" /> Drawing it as it's written…
+              </div>
+            </>
+          ) : (
+            <>
+              <DraftFrame kind={kind} code={code} />
+              <div className="live-drafting" role="status">
+                <span className="spinner tiny" /> Drawing
+              </div>
+            </>
+          )}
         </div>
       </div>
     );

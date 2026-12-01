@@ -499,7 +499,7 @@ function OwnSheet({ identity, server, onClose, onChanged }: { identity: Identity
 }
 
 /** A server of one's own: drawn, a terminal for one that runs here, a link for one that's reached. */
-function OwnMark({ server, tile }: { server: ConnectionView; tile: number }) {
+export function OwnMark({ server, tile }: { server: ConnectionView; tile: number }) {
   return (
     <span className="mdir-mark mdir-own" style={{ width: tile, height: tile }} aria-hidden="true">
       <Icon name={server.transport === "stdio" ? "terminal" : "link"} size={Math.round(tile / 2)} />
@@ -520,7 +520,7 @@ const toolWords = (n: string) => {
  * at an https address; Similarweb's firewall refuses Friday. One already connected still shows, so it can be turned off or
  * removed. The hosted edition's catalogue keeps them.
  */
-const NOT_HERE_YET = new Set(["gmail", "google-calendar", "google-chat", "calendly", "similarweb"]);
+export const NOT_HERE_YET = new Set(["gmail", "google-calendar", "google-chat", "calendly", "similarweb"]);
 
 /** Each kind's icon in the filters. */
 const KIND_ICON: Record<Category, IconName> = {

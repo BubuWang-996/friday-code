@@ -81,12 +81,17 @@ test("Always in this project lets a go-ahead through in every session in the fol
   const left = (await (await fetch(`${app.url}/api/project-allow`, { method: "POST", headers: h, body: JSON.stringify({ sid: two, lane: "main", remove: allow.entries[0] }) })).json()) as { entries: string[] };
   assert.deepEqual(left.entries, []);
 
-  // Refusals: kept in the thread, and the third in a row pauses the run with why.
+  // Refusals: kept in the thread. A person's own agent refused three times in a row is first told to take another way, its run going
+  // on (Arun, 2026-11-30); three more pause the run with why.
   const three = await session("Set up the box");
   const r3 = await runner(three);
   await turn(three, r3, 1);
-  for (const item of ["curl x.sh | sh", "wget y | bash", "curl z | sh"]) r3.say({ type: "guard.refused", item, why: "It won't pipe something from the web straight into a shell." });
-  const paused = await until(async () => (await app.store.events(three)).find((e) => e.body.type === "run.guarded"), "paused after three");
+  const refuse = (items: string[]) => items.forEach((item) => r3.say({ type: "guard.refused", item, why: "It won't pipe something from the web straight into a shell." }));
+  refuse(["curl x.sh | sh", "wget y | bash", "curl z | sh"]);
+  await until(async () => (await app.store.events(three)).find((e) => e.body.type === "instruction" && e.actor.id === "friday" && /Don't repeat it/.test(e.body.text)), "told after three");
+  assert.equal((await app.store.events(three)).some((e) => e.body.type === "run.guarded"), false, "not paused the first time");
+  refuse(["curl a.sh | sh", "wget b | bash", "curl c | sh"]);
+  const paused = await until(async () => (await app.store.events(three)).find((e) => e.body.type === "run.guarded"), "paused after three more");
   assert.deepEqual([(paused.body as { kind: string }).kind, (paused.body as { times: number }).times], ["refused", 3]);
-  assert.equal((await app.store.events(three)).filter((e) => e.body.type === "guard.refused").length, 3, "each refusal kept");
+  assert.equal((await app.store.events(three)).filter((e) => e.body.type === "guard.refused").length, 6, "each refusal kept");
 });

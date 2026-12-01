@@ -439,3 +439,27 @@
 .rsp-drawn.folded .gu-wrap { margin-top: 0; }
 .mx-score th, .mx-score td { vertical-align: middle; }
 .mx-score th { padding-top: 12px; }
+
+/* ---------- A crew mate's cards (2026-11-30; Arun: "rework the generative visuals and dynamic UI stuff in the crew and crew rooms too
+   needs to be designed nicely"): one measure, so a run of cards lines up under the reply like a column; the mate's colour in its
+   charts, picks and mark (--agent, --who: GenUI.tsx); the kit's raised edge, as the room's other cards (.tcard, .art-card). ---------- */
+.gu-wrap[data-crew] { width: min(600px, calc(100% - var(--gu-indent, 44px))); max-width: none; margin-top: -2px; }
+.gu-wrap[data-crew] .gc { box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .05); }
+html.dark .gu-wrap[data-crew] .gc { box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .3); }
+.gu-wrap[data-crew] .gc-head { align-items: center; gap: 9px; padding: 12px 14px 10px; }
+.gu-wrap[data-crew] .gc-head:has(.gc-sub) { align-items: flex-start; }
+.gu-wrap[data-crew] .gc-mark { width: 22px; height: 22px; margin: 0; border-radius: 7px; background: color-mix(in srgb, var(--who) 13%, transparent); color: var(--who); }
+.gu-wrap[data-crew] .gc-head:has(.gc-sub) .gc-mark { margin-top: 0; }
+.gu-wrap[data-crew] .gc-mark svg { width: 13px; height: 13px; }
+.gu-wrap[data-crew] .gc-title { font-size: 14px; font-weight: 500; }
+.gu-wrap[data-crew] .gc-sub { font-size: 12.5px; }
+.gu-wrap[data-crew] .gc-foot { padding: 8px 10px 8px 14px; background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.gu-wrap[data-crew] .gc-rec { background: color-mix(in srgb, var(--who) 12%, transparent); box-shadow: none; color: color-mix(in srgb, var(--who) 80%, var(--ink)); }
+.gu-wrap[data-crew] .gc-goahead .gc-mark { background: var(--amber-soft); color: var(--amber); }
+.gu-wrap[data-crew] .gc-run.is-done:not(.has-fail) .gc-mark { background: var(--gu-green-soft); color: var(--green); }
+.gu-wrap[data-crew] .gc-run.has-fail .gc-mark { background: var(--gu-red-soft); color: var(--red); }
+.gu-wrap[data-crew] + .gu-wrap[data-crew] { margin-top: 0; }
+/* Rows with a column per figure keep the room they had. */
+.gu-wrap[data-crew][data-kind="select"] { width: min(680px, calc(100% - var(--gu-indent, 44px))); }
+.gu-wrap[data-crew] .dq { max-width: none; box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .05); }
+@media (max-width: 640px) { .gu-wrap[data-crew] { width: 100%; } }

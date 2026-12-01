@@ -30,7 +30,7 @@ export type TermOut =
   | { kind: "term"; op: "data"; owner: string; id: string; data: string }
   | { kind: "term"; op: "exit"; owner: string; id: string; code: number };
 
-interface Pty {
+export interface Pty {
   pid?: number;
   write(d: string): void;
   resize(cols: number, rows: number): void;
@@ -38,7 +38,7 @@ interface Pty {
   onData(f: (d: string) => void): void;
   onExit(f: (e: { exitCode: number }) => void): void;
 }
-type PtySpawn = (file: string, args: string[], opts: Record<string, unknown>) => Pty;
+export type PtySpawn = (file: string, args: string[], opts: Record<string, unknown>) => Pty;
 
 interface Shell {
   pty: Pty;
@@ -72,7 +72,7 @@ function defaultShell(): { file: string; args: string[] } {
 
 /** The pty module: beside this runner (the desktop app), installed for it before, or installed now. Null when it can't be. */
 let ptyLoad: Promise<PtySpawn | null> | null = null;
-function loadPty(say: (text: string) => void): Promise<PtySpawn | null> {
+export function loadPty(say: (text: string) => void): Promise<PtySpawn | null> {
   ptyLoad ??= (async () => {
     const from = (base: string): PtySpawn | null => {
       try {

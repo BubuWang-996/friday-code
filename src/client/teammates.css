@@ -1406,6 +1406,12 @@ html.dark { --badge-work: #4d8eff; --badge-need: #ffc53d; --badge-done: #2fbf71;
 .msd > .msd-back:hover { color: var(--ink); }
 /* In the panel's narrow column each field's label sits over it, and choices wrap rather than run past the edge. */
 .msd-page { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+/* A page with two halves (Knows, Automations, Permissions, Where it works, Usage and limits): the switch, then the half. */
+.msd-page > .msd-halves { align-self: flex-start; flex-wrap: nowrap; }
+.msd-half { display: flex; flex-direction: column; gap: 14px; min-width: 0; animation: msd-half-in .16s ease-out; }
+@keyframes msd-half-in { from { opacity: 0; transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) { .msd-half { animation: none; } }
+.msd-sub { margin: 10px 0 -4px; color: var(--text-muted); font: 500 12px/16px var(--font); }
 .msd-page .tm-row-field { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
 .msd-page .tm-row-label { padding-top: 0; }
 .msd-page .tm-row-input, .msd-page .tm-field, .msd-page fieldset { min-width: 0; max-width: 100%; }
@@ -2121,7 +2127,13 @@ html.reduce-motion :is(.tm-face.tm-dozing, .tm-zz i) { animation: none !importan
 
 /* Why a crew mate is working (run-why.ts), beside its name: quiet, a routine's or a wake's in its crew mate's colour. */
 .rsp-why { overflow: hidden; max-width: 260px; padding: 0 7px; border-radius: 6px; background: var(--hover); color: var(--ink-2); font-size: 11.5px; line-height: 19px; text-overflow: ellipsis; white-space: nowrap; }
-.rsp-why:is([data-kind="routine"], [data-kind="wake"]) { background: color-mix(in srgb, var(--who, var(--ink)) 14%, transparent); color: var(--ink); }
+.rsp-why:is([data-kind="routine"], [data-kind="goal"], [data-kind="wake"]) { background: color-mix(in srgb, var(--who, var(--ink)) 14%, transparent); color: var(--ink); }
+/* What woke a crew mate (run-why.ts mark), before "Woke on · …"; the label is always shown, not only on hover: it is why the mate
+   spoke up at all (Arun, 2026-11-30, the crew-powers wakes mock). */
+.rsp-why-mark { display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; color: var(--ink-2); }
+.tm-rsp .rsp-head > .rsp-why[data-kind="wake"] { max-width: min(360px, 75%); opacity: 1; }
+/* A goal's check says why it is working, always: it came on its own (teammate-goals.ts; the "owns" mock). */
+.tm-rsp .rsp-head > .rsp-why[data-kind="goal"] { opacity: 1; }
 
 /* A room's work, sent on (TeamControls.tsx RoomSend): the brief it goes with, readable before it goes, then where to. */
 .rs { display: flex; flex-direction: column; gap: 14px; }
@@ -2176,3 +2188,8 @@ html.glass :is(.nag-card, .nag-row) { background: var(--glass-float, var(--card)
 .tm-room-dialog .tm-pick-check { width: 16px; height: 16px; border-radius: 5px; transition: background-color .16s ease, border-color .16s ease; }
 .tm-room-dialog .tm-pick-check svg { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
 .tm-room-dialog .tm-field > small { font-size: 12px; line-height: 16px; color: var(--faint, var(--text-muted)); }
+
+/* A page, drawing or diagram a crew mate shows (LiveBlock) takes the reply's measure, not its words' width: in a bubble that hugs its
+   words it shrank to a frame's default 300px and stacked its tiles (2026-11-30). The bubble steps back around it. */
+.tm-rsp :is(.rsp-say, .rsp-answer):has(.live-block) { width: min(660px, 100%); }
+.tm-rsp :is(.rsp-say, .rsp-answer):has(> .live-block:only-child, > div > .live-block:only-child) { padding: 0; background: none; box-shadow: none; }

@@ -4,7 +4,7 @@ import type { Focus } from "./focus.js";
 import { MAIN_LANE, type DiffFile, type PresenceMember, type SessionEvent } from "./types.js";
 import { sessionKeys, wakeChannel } from "./session/keys.js";
 import { hideSecrets, hideSecretsIn } from "./secrets.js";
-import type { Streaming } from "./step-words.js";
+import type { ArtifactDraft, Streaming } from "./step-words.js";
 
 /**
  * What each lane's agent has typed of its current message, for a person who joins or reconnects mid-answer: live deltas are
@@ -22,7 +22,7 @@ import type { Streaming } from "./step-words.js";
  */
 const HELD_MAX = 256 * 1024;
 /** `tool`: the step it is writing out now, in words (step-words.ts draftingWords), replaced by each new one and cleared by its words. */
-type Held = { text: string; reasoning: string; tool?: string; over?: { text?: boolean; reasoning?: boolean } };
+type Held = { text: string; reasoning: string; tool?: string; /** With `tool`: the artifact it is writing into (step-words.ts ArtifactDraft). */ art?: ArtifactDraft; over?: { text?: boolean; reasoning?: boolean } };
 const heldText = new Map<string, Map<string, Held>>();
 let deltaN = 0;
 /** This process, on every delta it publishes (see heldText). */
@@ -42,14 +42,20 @@ export function streamingNow(channel: string, lane: string): Streaming {
   return h.tool ? `tool:${h.tool}` : h.text || h.over?.text ? "text" : h.reasoning || h.over?.reasoning ? "reasoning" : null;
 }
 
-function holdDelta(channel: string, lane: string, text: string, kind: "text" | "reasoning" | "tool"): void {
+function holdDelta(channel: string, lane: string, text: string, kind: "text" | "reasoning" | "tool", art?: ArtifactDraft): void {
   let lanes = heldText.get(channel);
   if (!lanes) heldText.set(channel, (lanes = new Map()));
   let h = lanes.get(lane);
   if (!h) lanes.set(lane, (h = { text: "", reasoning: "" }));
   // The step it is writing out: the newest said replaces the last. Its words or thinking coming after it mean it is done writing it.
-  if (kind === "tool") return void (h.tool = text.slice(0, 120));
+  if (kind === "tool") {
+    h.tool = text.slice(0, 120);
+    if (art) h.art = art;
+    else delete h.art;
+    return;
+  }
   delete h.tool;
+  delete h.art;
   if (h.over?.[kind]) return;
   // Past the cap that channel is dropped, not cut: a cut could start in the middle of a key the shield then can't see. A
   // joiner then sees it from where they came in, as before any of this.
@@ -68,9 +74,14 @@ function holdDelta(channel: string, lane: string, text: string, kind: "text" | "
  */
 export type BusMessage =
   | { kind: "event"; event: SessionEvent }
-  | { kind: "delta"; text: string; /** "tool": the step it is writing out, in words, replacing the last (never joined). */ channel?: "text" | "reasoning" | "tool"; /** Absent for the main lane. */ lane?: string; /** Set by publish: see heldText. */ n?: number; origin?: string }
+  | { kind: "delta"; text: string; /** "tool": the step it is writing out, in words, replacing the last (never joined). */ channel?: "text" | "reasoning" | "tool"; /** With "tool": the artifact it is writing into, for its pointer. */ art?: ArtifactDraft; /** Absent for the main lane. */ lane?: string; /** Set by publish: see heldText. */ n?: number; origin?: string }
   /** A coding tool's change set while its turn runs: logged once, as the turn ends (see LaneHost.onRunner). */
   | { kind: "diff"; base: string; files: DiffFile[]; /** Absent for the main lane. */ lane?: string }
+  /**
+   * What a lane's tool is doing in its own screen (the terminal view), from its hooks (runner/tool-hooks.ts): live only, never
+   * logged. `state: null` when its screen is handed back.
+   */
+  | { kind: "live"; state: "working" | "waiting" | "ready" | null; step?: string; at: number; /** Absent for the main lane. */ lane?: string }
   /** `anonymous`: how many watch live without an account (live-watch.ts), a count and nothing more. */
   | { kind: "presence"; members: PresenceMember[]; anonymous?: number }
   /** Where somebody is looking. Ephemeral: never logged, and gone when they are. `at: null` means they left. */
@@ -166,7 +177,7 @@ export class Bus {
     const ch = sessionKeys(this.prefix, sid).bus;
     if (msg.kind === "delta") {
       // Held and numbered in one tick, so a joiner's snapshot (liveText) and the counter always agree.
-      holdDelta(ch, msg.lane ?? MAIN_LANE, msg.text, msg.channel === "reasoning" || msg.channel === "tool" ? msg.channel : "text");
+      holdDelta(ch, msg.lane ?? MAIN_LANE, msg.text, msg.channel === "reasoning" || msg.channel === "tool" ? msg.channel : "text", msg.art);
       msg = { ...msg, n: ++deltaN, origin: DELTA_ORIGIN };
     }
     if (msg.kind === "delta" || msg.kind === "diff") msg = hideSecretsIn(msg);
@@ -183,7 +194,7 @@ export class Bus {
       for (const channel of ["reasoning", "text"] as const) {
         if (h[channel]) deltas.push({ kind: "delta", text: hideSecrets(h[channel]).text, ...(channel === "reasoning" ? { channel } : {}), ...(lane !== MAIN_LANE ? { lane } : {}) });
       }
-      if (h.tool) deltas.push({ kind: "delta", text: hideSecrets(h.tool).text, channel: "tool", ...(lane !== MAIN_LANE ? { lane } : {}) });
+      if (h.tool) deltas.push({ kind: "delta", text: hideSecrets(h.tool).text, channel: "tool", ...(h.art ? { art: h.art } : {}), ...(lane !== MAIN_LANE ? { lane } : {}) });
     }
     return { deltas, upTo: deltaN };
   }

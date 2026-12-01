@@ -30,6 +30,7 @@ const WHY_KINDS: [string, string][] = [
   ["asked", "Asked"],
   ["mate", "From the crew"],
   ["routine", "Routines"],
+  ["goal", "Goals"],
   ["wake", "Wake-ups"],
   ["friday", "Friday"],
   ["session", "Sessions"],

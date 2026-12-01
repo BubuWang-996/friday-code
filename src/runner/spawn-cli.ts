@@ -635,8 +635,19 @@ export class WarmClaude {
     this.key = "";
     if (!proc) return;
     proc.stdin?.end();
-    proc.kill("SIGTERM");
+    endHard(proc);
   }
+}
+
+/**
+ * A kept tool ended: asked first (SIGTERM), then made to (SIGKILL) if it is still there five seconds on. A wedged Claude Code that
+ * handled SIGTERM slowly, or not at all, lived on with its MCP servers until the app quit (stability audit, 2026-11-30).
+ */
+function endHard(proc: { kill(sig?: NodeJS.Signals): boolean; exitCode: number | null; signalCode: NodeJS.Signals | null; once?(ev: "exit", fn: () => void): unknown }): void {
+  proc.kill("SIGTERM");
+  const t = setTimeout(() => proc.exitCode === null && proc.signalCode === null && proc.kill("SIGKILL"), 5000);
+  t.unref?.();
+  proc.once?.("exit", () => clearTimeout(t));
 }
 
 // ── a tool spoken to over ACP, kept from one turn to the next ───────
@@ -889,7 +900,7 @@ export class WarmAcp {
     this.asks.clear();
     if (!proc) return;
     proc.stdin?.end();
-    proc.kill("SIGTERM");
+    endHard(proc);
   }
 }
 
@@ -930,7 +941,7 @@ export class Prespawn {
     clearTimeout(k.idle);
     if (k.key === JSON.stringify([command, args, opts.cwd ?? "", opts.env ?? {}]) && k.child.exitCode === null && k.child.signalCode === null) return k.child;
     // Not its stdin first: ended, it would read an empty prompt and start a turn before the kill lands.
-    k.child.kill("SIGTERM");
+    endHard(k.child);
     return null;
   }
 
@@ -951,6 +962,6 @@ export class Prespawn {
     if (!k) return;
     clearTimeout(k.idle);
     // Not its stdin first: ended, it would read an empty prompt and start a turn before the kill lands.
-    k.child.kill("SIGTERM");
+    endHard(k.child);
   }
 }

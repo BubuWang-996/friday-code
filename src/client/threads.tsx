@@ -188,13 +188,22 @@ function useOverflow(ref: RefObject<HTMLDivElement | null>, sid: string): Overfl
     const next = { any, left: any && el.scrollLeft > 1, right: any && el.scrollLeft + el.clientWidth < el.scrollWidth - 1, hidden };
     setOver((o) => (o.any === next.any && o.left === next.left && o.right === next.right && o.hidden.join() === next.hidden.join() ? o : next));
   };
-  useLayoutEffect(() => measure.current());
+  // Measured when something it measures can have changed: the strip's size or a tab's (a ResizeObserver on each), a tab come or
+  // gone, a scroll. Not after every render: the strip renders on every live event, and reading its widths there laid out the whole
+  // page, mid-commit, each time; in a busy session that was a third of all the page's work (soak profile, 2026-11-30). At most once
+  // a frame, where the frame's own layout is.
+  useLayoutEffect(() => measure.current(), [sid]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const on = () => measure.current();
+    let frame = 0;
+    const on = () => void (frame ||= requestAnimationFrame(() => ((frame = 0), measure.current())));
     const ro = new ResizeObserver(on);
     ro.observe(el);
+    const watchTabs = () => el.querySelectorAll<HTMLElement>(".thr-tab").forEach((t) => ro.observe(t));
+    watchTabs();
+    const mo = new MutationObserver(() => (watchTabs(), on()));
+    mo.observe(el, { childList: true });
     el.addEventListener("scroll", on, { passive: true });
     // A mouse's wheel goes up and down: over the strip it scrolls along it. A trackpad's sideways swipe is left as it is.
     const wheel = (e: WheelEvent) => {
@@ -203,7 +212,7 @@ function useOverflow(ref: RefObject<HTMLDivElement | null>, sid: string): Overfl
       el.scrollLeft += e.deltaY;
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => (ro.disconnect(), el.removeEventListener("scroll", on), el.removeEventListener("wheel", wheel));
+    return () => (cancelAnimationFrame(frame), ro.disconnect(), mo.disconnect(), el.removeEventListener("scroll", on), el.removeEventListener("wheel", wheel));
   }, [ref]);
   // The open tab in sight, clear of the fades: on opening a thread, and when the strip's width changes under it.
   useLayoutEffect(() => {

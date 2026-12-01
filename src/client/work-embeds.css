@@ -1,0 +1,69 @@
+/* Artifacts in the chat (work-embeds.tsx), after the v3 mocks: a white card on a hairline, its head with title, kind and what's
+   new, its body as the kind shows it, its foot with the person's next step. */
+.art-embeds { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; max-width: 640px; }
+.art-embed { overflow: hidden; border-radius: 14px; background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / .04); font-size: 14px; }
+.art-embed.is-live { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--who) 55%, var(--border)), 0 1px 2px rgb(0 0 0 / .04); }
+.art-embed .art-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--r-md); background: var(--hover); color: var(--ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.art-embed .art-badge { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--r-md); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.art-embed .art-badge.green, .art-embed .art-tint.green { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 12%, transparent); }
+.art-embed .art-badge.amber, .art-embed .art-tint.amber { color: var(--t-amber); background: color-mix(in srgb, var(--t-amber) 13%, transparent); }
+.art-embed .art-badge.blue, .art-embed .art-tint.blue { color: var(--t-blue); background: color-mix(in srgb, var(--t-blue) 11%, transparent); }
+.art-embed .art-tint.red { color: var(--t-red); background: color-mix(in srgb, var(--t-red) 11%, transparent); }
+.art-embed .art-tint.purple { color: var(--t-purple); background: color-mix(in srgb, var(--t-purple) 12%, transparent); }
+.art-embed .art-tint:is(.pink, .teal, .gray) { color: var(--ink-2); background: var(--hover); }
+.art-embed .art-tint { display: inline-flex; align-items: center; height: 21px; padding: 0 7px; border-radius: var(--r-sm); font-size: 12px; font-weight: 500; }
+.art-embed .art-badge.live::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: emb-spin .9s linear infinite; }
+@keyframes emb-spin { to { transform: rotate(360deg); } }
+.art-embed .art-sp { flex: 1; }
+.emb-head { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--border); }
+.emb-head > b { font-size: 14px; font-weight: 500; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.emb-sub { color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+.emb-open { height: 28px; padding: 0 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink); font: 14px var(--font); cursor: pointer; }
+.emb-open:hover { background: var(--hover); }
+.emb-foot { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px 8px 16px; border-top: 1px solid var(--border); }
+.emb-foot.emb-sub { min-height: 40px; }
+.emb-q { color: var(--ink-2); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emb-said { margin: 0; padding: 6px 16px 10px; color: var(--text-muted); font-size: 12px; }
+.emb-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.emb-table th { height: 38px; padding: 0 16px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-weight: 400; font-size: 13px; text-align: left; }
+.emb-table td { height: 42px; padding: 0 16px; border-bottom: 1px solid var(--border); color: var(--ink); white-space: nowrap; }
+.emb-table tr:last-child td { border-bottom: 0; }
+.emb-table :is(th, td):is(.is-money, .is-number, .is-percent) { text-align: right; }
+.emb-table td.is-asked { box-shadow: inset 0 0 0 1.5px var(--t-amber); border-radius: var(--r-sm); }
+.emb-mail { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; }
+.emb-mail > b { font-weight: 500; }
+.emb-mail > p { margin: 4px 0 0; color: var(--ink); line-height: 1.55; }
+.emb-doc { max-height: 220px; overflow: hidden; padding: 14px 18px; line-height: 1.6; -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent); mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+.emb-doc :is(h1, h2, h3) { margin: 0 0 8px; font-size: 16px; font-weight: 600; color: var(--ink); }
+.emb-doc p { margin: 0 0 8px; }
+.emb-doc.is-live { -webkit-mask-image: none; mask-image: none; }
+.emb-doc.is-live .art-caret { display: inline-block; width: 1.5px; height: 1.05em; vertical-align: -.15em; background: var(--who); animation: emb-blink 1s steps(2) infinite; }
+@keyframes emb-blink { 50% { opacity: 0; } }
+.emb-diff { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; }
+.emb-diff p { display: flex; gap: 10px; margin: 0; align-items: baseline; }
+.emb-diff p > span { color: var(--text-muted); width: 8px; }
+.emb-diff del { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--t-red) 10%, transparent); color: var(--t-red); }
+.emb-diff ins { padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--t-green) 11%, transparent); color: var(--t-green); text-decoration: none; }
+.emb-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 12px; background: color-mix(in srgb, var(--hover) 60%, var(--card)); }
+.emb-board-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.emb-board-col > span { padding: 2px 6px; color: var(--ink-2); font-size: 13px; }
+.emb-board-card { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--radius); background: var(--card); box-shadow: 0 0 0 1px var(--border); }
+.emb-board-card > b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emb-board-card > small { color: var(--text-muted); font-size: 12px; }
+.emb-chart { padding: 14px 16px 10px; }
+.emb-chart-wait { height: 190px; }
+.emb-chart .art-chart svg { display: block; overflow: visible; }
+.emb-chart .art-chart-grid { stroke: var(--border); stroke-dasharray: 3 4; }
+.emb-chart .art-chart-tick { fill: var(--text-muted); font: 11px var(--font); }
+.emb-chart .art-chart-hair { stroke: var(--border-strong); }
+.emb-chart .art-chart-tip { position: absolute; top: 4px; display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: var(--r-md); background: #141414; color: #fff; font-size: 12px; pointer-events: none; }
+.emb-chart .art-chart-tip > span { display: flex; align-items: center; gap: 6px; }
+.emb-chart .art-chart-tip i, .emb-chart .art-chart-legend i { width: 8px; height: 8px; border-radius: 2px; }
+.emb-chart .art-chart { position: relative; }
+.emb-chart .art-chart-legend { display: flex; gap: 12px; margin-top: 6px; color: var(--ink-2); font-size: 12px; }
+.emb-thumb { display: flex; align-items: center; gap: 10px; width: 100%; padding: 14px 16px; border: 0; background: none; color: var(--ink-2); font: 13px var(--font); text-align: left; cursor: pointer; }
+.emb-thumb:hover { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) { .art-embed .art-badge.live::before, .emb-doc.is-live .art-caret { animation: none; } }
+.emb-foot { flex-wrap: wrap; row-gap: 6px; }
+.emb-foot > .emb-sub, .emb-foot > .emb-q { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emb-foot > .btn, .emb-foot .menu-pill { flex: none; }

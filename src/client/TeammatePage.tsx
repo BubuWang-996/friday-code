@@ -5,7 +5,8 @@
  * (teammates.css hides the feed after a page on another tab).
  *
  */
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
+import { TargetIcon } from "lucide-react";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, FileIcon, PencilIcon, FolderGit2Icon, GitPullRequestIcon, PlusIcon, RefreshCwIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,15 +29,29 @@ import { isLocal } from "./edition.js";
 import { describeCheckIn } from "../teammate-checkins.js";
 import { SkillsPanel, usable, useSkills } from "./CrewSkills.js";
 import { askRemove } from "./mate-menu.js";
-import { SpendPage } from "./SpendPage.js";
 import { DecisionsPage } from "./DecisionsPage.js";
 import { MateRoutines } from "./MateRoutines.js";
+// Its wakes, loaded when their page opens: the session screen's bundle has a budget (test/client-bundle.test.ts).
+const MateWakes = lazy(() => import("./MateWakes.js"));
+import { goalsNowWords } from "../teammate-goals.js";
 import { MateMemory } from "./MateMemory.js";
+// What it reads and its memory's history (MateKnowledge.tsx): loaded when its page opens.
+const MateKnowledge = lazy(() => import("./MateKnowledge.js").then((m) => ({ default: m.MateKnowledge })));
 import { Icon } from "./icons.js";
-import { MenuButton, SkeletonLines, Switch, useConfirm, type MenuItem } from "./ui.js";
+import { MenuButton, Segmented, SkeletonLines, Switch, useConfirm, type MenuItem } from "./ui.js";
 import { base, Face, foldersOf, markOf, mateOn, mateStatus, MATE_CATS, modelLabel, mateThreads, MateRing, refreshTeam, setFolders, teamNow, TeammatePicker, short, TeammateFolderCard, TeammateForm, toolName, useTeamNow, workingSinceOf, type MateCat, type RoomView, type Team } from "./Teammates.js";
 
 import { setMateTab, useMateTab, type MateTab } from "./mate-tab.js";
+// A crew mate's apps (mate-apps.tsx): loaded when its page opens, with the directory's marks it shows.
+const MateAppsPage = lazy(() => import("./mate-apps.js").then((x) => ({ default: x.MateAppsPage })));
+/** The Apps row's words, as mate-apps.tsx appsNow says them, kept here so the row needs nothing loaded. */
+const appsNow = (m: { apps?: Record<string, unknown> }) => (!m.apps ? "All apps" : Object.keys(m.apps).length ? `${Object.keys(m.apps).length} ${Object.keys(m.apps).length === 1 ? "app" : "apps"}` : "None");
+// A crew mate's goals (MateGoals.tsx), loaded when its page opens.
+const MateGoals = lazy(() => import("./MateGoals.js").then((m) => ({ default: m.MateGoals })));
+import { ScreenDot } from "./screen-store.js";
+// What a room or mate spent: loaded the first time its page opens, not with every session screen (the session link's budget,
+// client-bundle.test.ts; 2026-11-30).
+const SpendPage = lazy(() => import("./SpendPage.js").then((m) => ({ default: m.SpendPage })));
 export { setMateTab, useMateTab, type MateTab };
 const TABS: { id: MateTab; label: string }[] = [
   { id: "chat", label: "Chat" },
@@ -52,8 +67,23 @@ let nextCat: MateCat = "profile";
 export const openMateSettings = (lane: string, cat: MateCat = "profile") => ((nextCat = cat), setMateTab(lane, "settings"));
 
 /** What a settings row opens: one of its categories, or its memory or skills, as a page of the panel. */
-type MatePage = MateCat | "memory" | "skills" | "look" | "activity" | "results" | "fallbacks" | "spend" | "decisions";
-const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), memory: "Memory", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions" } as Record<MatePage, string>;
+type MatePage = MateCat | "memory" | "knowledge" | "skills" | "look" | "activity" | "results" | "fallbacks" | "spend" | "decisions" | "apps" | "wakes" | "goals" | Shared;
+const PAGE_LABEL: Record<MatePage, string> = { ...Object.fromEntries(MATE_CATS.map((c) => [c.id, c.label])), tool: "Model", memory: "Memory", knowledge: "Knowledge", skills: "Skills", look: "Face", activity: "Activity", results: "Results", fallbacks: "Fallbacks", spend: "Spend", decisions: "Decisions", apps: "Apps", wakes: "Wakes on", goals: "Goals", knows: "Knows", auto: "Automations", perms: "Permissions", place: "Where it works", usage: "Usage and limits" } as Record<MatePage, string>;
+/**
+ * Rows that were two of the same thing, one page each with its two halves side by side (Arun, 2026-11-30: "reworking the profile
+ * side panel as well... removing stuff that may be redundant or not important"): what it reads and what it remembers, its
+ * schedules and its wakes, how far it goes and what it does without asking, its folders and its computer, what it spent and its caps.
+ */
+type Shared = "knows" | "auto" | "perms" | "place" | "usage";
+const SHARED: Record<Shared, [MatePage, string][]> = {
+  knows: [["knowledge", "Knowledge"], ["memory", "Memory"]],
+  auto: [["checkins", "Schedules"], ["wakes", "Wakes"]],
+  perms: [["access", "Access"], ["decisions", "On its own"]],
+  place: [["where", "Folders"], ["computer", "Computer"]],
+  usage: [["spend", "Spend"], ["budget", "Limits"]],
+};
+const sharedOf = (page: MatePage): Shared | null => (page in SHARED ? (page as Shared) : ((Object.keys(SHARED) as Shared[]).find((k) => SHARED[k].some(([id]) => id === page)) ?? null));
+const nOf = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
 
 /**
  * A crew mate's settings, as a tab of its chat's side panel (Arun, 2026-11-13: "make the settings panel work like this"), laid out
@@ -65,7 +95,14 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
   const m = mateOn(lane);
   const t = useTeamNow();
   const skills = useSkills();
-  const [open, setOpen] = useState<MatePage | null>(nextCat === "profile" ? null : nextCat);
+  const [open, setOpenPage] = useState<MatePage | null>(() => (nextCat === "profile" ? null : (sharedOf(nextCat) ?? nextCat)));
+  // A shared page remembers which half it shows; opening a half by its old name opens its page on that half.
+  const [half, setHalf] = useState<MatePage | null>(nextCat === "profile" ? null : nextCat);
+  const setOpen = (page: MatePage | null) => {
+    const shared = page && sharedOf(page);
+    setOpenPage(shared ?? page);
+    setHalf(shared && page !== shared ? page : null);
+  };
   const [ask, confirmUI] = useConfirm();
   useEffect(() => void (nextCat = "profile"), []);
   if (!m) return null;
@@ -74,47 +111,97 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
   const mine = skills ? skills.filter((s) => !s.proposed && !s.revises && usable(s, m.id, t?.teammates ?? [])).length : null;
   const s = mateStatus(m);
   const today = m.usage?.today;
-  const first = m.checkins?.[0];
-  // Its settings in categories, each a row with what it is set to now (Arun, 2026-11-15: "get rid of this grid layout thing, add
-  // back the categories").
+  // Schedules are Routines; routines with a trigger are its wakes, on a page of their own.
+  const sched = (m.checkins ?? []).filter((c) => !c.on);
+  const wakes = (m.checkins ?? []).filter((c) => c.on);
+  // Nine rows in three groups, each saying only what's set (Arun, 2026-11-30: "removing stuff that may be redundant or not important").
+  // Activity and Results left the list: what it did is in its chat, and what it made is in Work.
   type Row = { id: MatePage; label: string; icon: ReactElement; now?: string; mark?: ReactElement };
+  const fb = m.tool === "friday" ? [] : fallbacksOf(m);
+  const onOf = (cs: typeof sched) => cs.filter((c) => !c.off).length;
+  const auto = [onOf(sched) ? nOf(onOf(sched), "schedule") : "", onOf(wakes) ? nOf(onOf(wakes), "wake") : ""].filter(Boolean).join(" · ");
   const groups: { name: string; rows: Row[] }[] = [
     {
-      name: "Brain",
+      name: "How it works",
       rows: [
-        { id: "tool", label: "Model", icon: <Icon name="bulb" size={16} />, ...(m.tool === "friday" ? {} : { mark: <EngineMark tool={m.tool} size={13} /> }), now: `${toolName(m.tool)} · ${modelLabel(m.tool, m.model)}` },
-        ...(m.tool === "friday" ? [] : [{ id: "fallbacks" as const, label: "Fallbacks", icon: <Icon name="handoff" size={16} />, ...(fallbacksOf(m)[0] ? { mark: <EngineMark tool={fallbacksOf(m)[0]!.tool} size={13} /> } : {}), now: `${m.onLimit === "ask" ? "Ask first · " : ""}${fallbacksOf(m).map((f) => (f.model ? modelLabel(f.tool, f.model) : ENGINE_NAMES[f.tool])).join(", then ")}` }]),
+        { id: "tool", label: "Model", icon: <Icon name="bulb" size={16} />, ...(m.tool === "friday" ? {} : { mark: <EngineMark tool={m.tool} size={13} /> }), now: fb[0] ? `${modelLabel(m.tool, m.model)} · then ${fb[0].model ? modelLabel(fb[0].tool, fb[0].model) : ENGINE_NAMES[fb[0].tool]}` : `${toolName(m.tool)} · ${modelLabel(m.tool, m.model)}` },
+        // What it was given to read and what it remembers (MateKnowledge.tsx, MateMemory); the hosted crew keeps no knowledge here.
+        { id: "knows", label: "Knows", icon: <Icon name="book" size={16} />, ...(isLocal() && m.knowledge?.length ? { now: nOf(m.knowledge.length, "source") } : {}) },
+        { id: "skills", label: "Skills", icon: <Icon name="skills" size={16} />, ...(mine ? { now: String(mine) } : {}) },
       ],
     },
     {
-      name: "Knows",
+      name: "What it does on its own",
       rows: [
-        { id: "memory", label: "Memory", icon: <Icon name="memory" size={16} /> },
-        { id: "skills", label: "Skills", icon: <Icon name="skills" size={16} />, ...(mine === null ? {} : { now: mine ? `${mine} it can use` : "None yet" }) },
+        // What it works toward on its own (teammate-goals.ts; Arun, 2026-11-30): "1 on track".
+        { id: "goals", label: "Goals", icon: <TargetIcon size={16} strokeWidth={1.5} />, now: goalsNowWords(m.goals) },
+        // Its schedules (Routines) and what wakes it when something happens (MateWakes.tsx), on one page.
+        { id: "auto", label: "Automations", icon: <Icon name="zap" size={16} />, now: auto || "None" },
       ],
     },
     {
-      name: "Does",
+      name: "What it may do",
       rows: [
-        { id: "activity", label: "Activity", icon: <Icon name="chart" size={16} />, ...(today?.turns ? { now: `${today.turns} ${today.turns === 1 ? "turn" : "turns"} today` } : {}) },
-        { id: "results", label: "Results", icon: <Icon name="flag" size={16} /> },
-        { id: "checkins", label: "Routines", icon: <Icon name="clock" size={16} />, now: m.checkins?.length ? `${m.checkins.filter((c) => !c.off).length} on${m.checkins.some((c) => c.off) ? ` · ${m.checkins.filter((c) => c.off).length} off` : ""}` : "None" },
-        // Every token it used, by kind, model, day and run, at list price (SpendPage.tsx).
-        { id: "spend", label: "Spend", icon: <Icon name="chart" size={16} />, ...(today?.tokens ? { now: `${shortTokens(today.tokens)} tokens today` } : {}) },
-        { id: "budget", label: "Budget and hours", icon: <Icon name="usage" size={16} />, now: m.budget?.tokens ? `${shortTokens(m.budget.tokens)} tokens a day` : m.budget?.usd ? `$${m.budget.usd} a day` : "No caps" },
-      ],
-    },
-    {
-      name: "Rules",
-      rows: [
-        { id: "access", label: "Access", icon: <Icon name="shield" size={16} />, now: ACCESS[m.mode ?? "full"].label },
-        // What it may do on its own now, and every go-ahead it asked (DecisionsPage.tsx).
-        { id: "decisions", label: "Decisions", icon: <Icon name="check" size={16} />, ...(m.trust?.length ? { now: `${m.trust.length} on its own` } : {}) },
-        { id: "where", label: "Folders", icon: <Icon name="folder" size={16} />, now: dirs.length ? `Its own and ${dirs.length} more` : "Its own" },
-        { id: "computer", label: "Computer", icon: <Icon name="server" size={16} />, now: computer ? `${computer.label}${computer.connected ? "" : " · not connected"}` : "This computer" },
+        // How far it goes, and what it may do now without asking (DecisionsPage.tsx).
+        { id: "perms", label: "Permissions", icon: <Icon name="shield" size={16} />, now: `${ACCESS[m.mode ?? "full"].label}${m.trust?.length ? ` · ${m.trust.length} on its own` : ""}` },
+        // The apps it may use, each at Read, Draft or Act (mate-apps.tsx; Arun, 2026-11-30).
+        ...(isLocal() ? [{ id: "apps" as const, label: "Apps", icon: <Icon name="plug" size={16} />, now: appsNow(m) }] : []),
+        { id: "place", label: "Where it works", icon: <Icon name="folder" size={16} />, now: `${dirs.length ? nOf(dirs.length + 1, "folder") : "Its folder"} · ${computer ? `${computer.label}${computer.connected ? "" : " (away)"}` : "this computer"}` },
+        // What it spent (SpendPage.tsx) and its caps and hours.
+        { id: "usage", label: "Usage and limits", icon: <Icon name="usage" size={16} />, now: m.budget?.tokens ? `${shortTokens(m.budget.tokens)} tokens a day` : m.budget?.usd ? `$${m.budget.usd} a day` : today?.tokens ? `${shortTokens(today.tokens)} tokens today` : "No caps" },
       ],
     },
   ];
+  const one = (page: MatePage): ReactElement =>
+    page === "goals" ? (
+      <Suspense fallback={<SkeletonLines />}>
+        <MateGoals identity={identity} lane={lane} />
+      </Suspense>
+    ) : page === "apps" ? (
+      <Suspense fallback={<SkeletonLines lines={4} />}>
+        <MateAppsPage identity={identity} lane={lane} onDecisions={() => setOpen("decisions")} />
+      </Suspense>
+    ) : page === "where" ? (
+      <MateFolders identity={identity} lane={lane} />
+    ) : page === "checkins" ? (
+      <MateRoutines identity={identity} lane={lane} />
+    ) : page === "wakes" ? (
+      <Suspense fallback={null}>
+        <MateWakes identity={identity} lane={lane} />
+      </Suspense>
+    ) : page === "fallbacks" ? (
+      <MateFallbacks identity={identity} lane={lane} />
+    ) : page === "tool" ? (
+      <>
+        <TeammateForm inline only="tool" identity={identity} editing={m} />
+        {m.tool !== "friday" && (
+          <>
+            <h3 className="msd-sub">When it runs out</h3>
+            <MateFallbacks identity={identity} lane={lane} />
+          </>
+        )}
+      </>
+    ) : page === "activity" ? (
+      <ActivityTab identity={identity} id={m.id} lane={lane} />
+    ) : page === "results" ? (
+      <ResultsTab identity={identity} id={m.id} lane={lane} />
+    ) : page === "memory" ? (
+      <MateMemory identity={identity} id={m.id} name={m.name} />
+    ) : page === "knowledge" ? (
+      <Suspense fallback={<SkeletonLines lines={4} />}>
+        <MateKnowledge identity={identity} id={m.id} name={m.name} onMemory={() => setOpen("memory")} />
+      </Suspense>
+    ) : page === "skills" ? (
+      <SkillsPanel mate={m} />
+    ) : page === "spend" ? (
+      <Suspense fallback={null}>
+        <SpendPage identity={identity} query={`mate=${encodeURIComponent(m.id)}`} who={m.name} />
+      </Suspense>
+    ) : page === "decisions" ? (
+      <DecisionsPage identity={identity} id={m.id} name={m.name} />
+    ) : (
+      <TeammateForm inline only={page as MateCat} identity={identity} editing={m} />
+    );
   // A category opens as a page of the panel, with the way back to the list (Arun, 2026-11-13: "dont make these dropdowns but
   // instead it will be the side panel like a new page with a back button").
   if (open)
@@ -126,7 +213,7 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
           Back
         </button>
         <div className="msd-page" key={open} aria-label={PAGE_LABEL[open]}>
-          {open === "where" ? <MateFolders identity={identity} lane={lane} /> : open === "checkins" ? <MateRoutines identity={identity} lane={lane} /> : open === "fallbacks" ? <MateFallbacks identity={identity} lane={lane} /> : open === "activity" ? <ActivityTab identity={identity} id={m.id} lane={lane} /> : open === "results" ? <ResultsTab identity={identity} id={m.id} lane={lane} /> : open === "memory" ? <MateMemory identity={identity} id={m.id} name={m.name} /> : open === "skills" ? <SkillsPanel mate={m} /> : open === "spend" ? <SpendPage identity={identity} query={`mate=${encodeURIComponent(m.id)}`} who={m.name} /> : open === "decisions" ? <DecisionsPage identity={identity} id={m.id} name={m.name} /> : <TeammateForm inline only={open} identity={identity} editing={m} />}
+          {open in SHARED ? <SharedPage halves={SHARED[open as Shared].filter(([id]) => isLocal() || id !== "knowledge")} half={half} onHalf={setHalf} render={one} /> : one(open)}
         </div>
       </section>
     );
@@ -160,6 +247,19 @@ export function MateSettingsBody({ identity, lane }: { identity: Identity; lane:
       </button>
       {confirmUI}
     </section>
+  );
+}
+
+/** A page with two halves: a switch between them under Back, and the half it is on. */
+function SharedPage({ halves, half, onHalf, render }: { halves: [MatePage, string][]; half: MatePage | null; onHalf: (p: MatePage) => void; render: (p: MatePage) => ReactElement }) {
+  const at = halves.find(([id]) => id === half)?.[0] ?? halves[0]![0];
+  return (
+    <>
+      {halves.length > 1 && <Segmented className="msd-halves" value={at} options={halves} onChange={onHalf} />}
+      <div className="msd-half" key={at}>
+        {render(at)}
+      </div>
+    </>
   );
 }
 
@@ -609,6 +709,8 @@ export function MateTitle({ identity, lane, notify }: { identity: Identity; lane
       </span>
       <h1 className="mt-name">{m.name}</h1>
       <MateRing status={m.status} title={freeLine(m, s)} />
+      {/* Browsing now (MateScreen.tsx): "On screen", and its screen a press away. */}
+      <ScreenDot mine={(l) => mateOn(l)?.id === m.id} label show />
       <div className="mt-tabs" role="tablist" aria-label={`${m.name}'s threads`}>
         {homeTab && (
           <div className="mt-tab" role="tab" aria-selected={!here}>

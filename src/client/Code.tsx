@@ -19,10 +19,11 @@ import { preferredAccount, useAccountChoice } from "./Accounts.js";
 import { EngineMark } from "./BrandMarks.js";
 import { savedCommands, useSavedCommands, useShortcuts } from "./Shortcuts.js";
 import { AgentModelPicker } from "./AgentModelPicker.js";
-import { FULL_ACCESS, MODE_BLURB, MODE_ICON, MODE_KEY, MODE_NAME, type Access } from "./StartControls.js";
+import { keptMode, MODE_BLURB, MODE_ICON, MODE_KEY, MODE_NAME } from "./StartControls.js";
+/** The new-session box's last choice of where it runs (this computer or a sandbox), on this computer. */
+const WHERE_KEY = "friday.newSession.where";
 import { canRoute, saveSmartRouting, smartRoutingOn, useRouteHint } from "./RouteWhy.js";
 import type { AutoCtl } from "./ide/auto-tool.js";
-import { keepAuto, reachForMessage } from "./smartReach.js";
 import type { Plan } from "../plan-types.js";
 import { isLocal, ownModel, planLimits } from "./edition.js";
 import { repoKey } from "../placement.js";
@@ -46,6 +47,8 @@ const AutoTool = lazy(() => import("./ide/auto-tool.js"));
 // The checklist waits for the first screen to be up: it kept the local first load over its 448 KB budget (client-bundle.test.ts).
 // Goals draws nothing until there are goals, so it waits too.
 const GoalsCard = lazy(() => import("./Goals.js").then((m) => ({ default: m.GoalsCard })));
+// The sandbox's panel (Arun, 2026-11-30): only once Sandbox is on.
+const SandboxPanel = lazy(() => import("./SandboxPanel.js"));
 const GettingStarted = lazy(() => import("./GettingStarted.js").then((m) => ({ default: m.GettingStarted })));
 const RunLater = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RunLater })));
 const RaceButton = lazy(() => import("./ide/RaceButton.js").then((m) => ({ default: m.RaceButton })));
@@ -279,28 +282,18 @@ export function Code({
   // Solo has no Friday agent of its own, so it opens on your coding tools: the first this computer has ready, else Claude Code.
   const solo = planLimits(plan).fridayAgent === "none";
   const [picked, setPicked] = useState<Picked | null>(null);
-  /**
-   * What the agent may do in that folder: Manual to begin with.
-   *
-   * It edits files and asks before it runs a command, so a session never starts
-   * with more reach than somebody chose. Auto is a switch inside the session,
-   * by the person whose machine it is, once the task is in front of them.
-   */
-  // Auto unless picked otherwise, for every coding tool and Friday Code alike (Arun, 2026-10-18); then whatever was picked last,
-  // on this computer: it went back to Auto at every visit to this page, without a word (2026-10-27 audit).
-  // Full access is kept as "bypass": the mode is full, without the go-ahead list (StartControls.tsx FULL_ACCESS).
-  const [access, setMode] = useState<Access>(() => {
+  // What the agent may do in that folder: Full access unless picked otherwise, then whatever was picked last on this computer.
+  // Full access is the full mode: Auto and "bypass" picked before both come back as it (StartControls.tsx keptMode).
+  const [mode, setMode] = useState<EngineMode>(() => {
     try {
-      const kept = localStorage.getItem(MODE_KEY);
-      return kept === "plan" || kept === "edits" || kept === "full" || kept === "bypass" ? kept : "full";
+      return keptMode(localStorage.getItem(MODE_KEY)) ?? "full";
     } catch {
       return "full";
     }
   });
-  const mode: EngineMode = access === "bypass" ? "full" : access;
   useEffect(() => {
     try {
-      localStorage.setItem(MODE_KEY, access);
+      localStorage.setItem(MODE_KEY, mode);
     } catch {
       // A preference: losing it costs nothing.
     }
@@ -321,6 +314,27 @@ export function Code({
   useEffect(() => setAccount(""), [engine]);
   const effortLevels = (engine && EFFORT_LEVELS[engine]) || [];
   const [newBranch, setNewBranch] = useState(!inColumn);
+  // Where it runs: this computer, or a Docker sandbox with only its folders (runner/sandbox.ts; Arun, 2026-11-30, mock 1). Kept on
+  // this computer as the last choice, with its network switch.
+  const [where, setWhere] = useState<{ sandbox: boolean; network: boolean }>(() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(WHERE_KEY) ?? "null") as { sandbox?: unknown; network?: unknown } | null;
+      return { sandbox: kept?.sandbox === true, network: kept?.network !== false };
+    } catch {
+      return { sandbox: false, network: true };
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(WHERE_KEY, JSON.stringify(where));
+    } catch {
+      // A preference: losing it costs a click.
+    }
+  }, [where]);
+  // Only the tools the sandbox's image has.
+  // Any coding tool (Arun, 2026-12-01: tools picked in Sandbox › Set up); Friday Code and a custom ACP tool run here only.
+  const sandboxable = !!engine && engine !== "acp";
+  const sandboxed = where.sandbox && sandboxable;
   // Carrying on from a conversation means carrying on where it was: the same folder, on the branch it was working on, not a new one. Whoever
   // wants a fresh branch turns that on again.
   useEffect(() => {
@@ -725,13 +739,12 @@ export function Code({
               // No folder: a new project folder for it, named from what was asked, which is the session's code from then on.
               ...(folder ? { cwd: folder.path } : { noFolder: true, project: goal.trim().slice(0, 400) }),
               ...(folder && engine && dirs ? { dirs } : {}),
-              // What the first message calls for, when it says clearly (smartReach.ts); otherwise what was picked (a ⌘K edit is never read-only: it exists to edit). Not for a ⌘K edit, whose
-              // words are the person's instruction inside ours ("don't touch the types" must not make it read-only).
-              mode: quiet && mode === "plan" ? "full" : (keepAuto(quiet ? null : reachForMessage(goal), mode)?.mode ?? mode),
-              // Full access, when picked: only while it runs in Auto (a first message that only reads stays in Plan).
-              ...(access === "bypass" && (keepAuto(quiet ? null : reachForMessage(goal), mode)?.mode ?? mode) === "full" ? { fullAccess: true } : {}),
-              // and the one picked, which everyone else's turns are held to and which it goes back to after that first run.
-              handMode: mode,
+              // The mode picked, and only that: Friday never picks one from the words (Arun, 2026-11-30: "do not auto switch modes").
+              // A ⌘K edit, which exists to edit, is never read-only.
+              mode: quiet && mode === "plan" ? "edits" : mode,
+              ...(mode === "full" ? { fullAccess: true } : {}),
+              handMode: quiet && mode === "plan" ? "edits" : mode,
+              ...(sandboxed ? { sandbox: { network: where.network } } : {}),
               ...(model ? { model } : {}),
               // The account its pill shows, the tool's own sign-in too, so the run starts on what the person saw.
               ...((ac) => (engine && tool?.accounts?.some((a) => a.id === ac) ? { account: ac } : {}))(account || (engine ? preferredAccount(engine, tool?.accounts) : "default")),
@@ -1217,11 +1230,11 @@ export function Code({
                 access text and make the full access text yellow too and get rid of the secondary texts too"). Each choice its icon,
                 its name alone; what each means is in its tip. */}
             <MenuButton
-              className={`agent-pill mode-pill${access === "bypass" ? " mode-full" : ""}`}
+              className={`agent-pill mode-pill${mode === "full" ? " mode-full" : ""}`}
               label="Permissions"
-              text={access === "bypass" ? FULL_ACCESS.name : MODE_NAME[mode]}
+              text={MODE_NAME[mode]}
               // Each choice wears its icon on the pill, as the chat composer's mode button does (SPEC chat-composer).
-              mark={<Icon name={access === "bypass" ? "shield" : MODE_ICON[mode]} size={16} />}
+              mark={<Icon name={MODE_ICON[mode]} size={16} />}
               above
               items={() => [
                 { heading: "Permissions" },
@@ -1230,10 +1243,9 @@ export function Code({
                   icon: MODE_ICON[m],
                   // Codex and Cursor cannot ask about one command at a time, so for them Manual asks once for the whole turn.
                   title: m === "edits" && (engine === "codex" || engine === "cursor") ? "Asks you before any turn that changes something." : modeBlurb[m],
-                  checked: access === m,
+                  checked: mode === m,
                   onSelect: () => setMode(m),
                 })),
-                { label: FULL_ACCESS.name, icon: FULL_ACCESS.icon, title: FULL_ACCESS.blurb, checked: access === "bypass", onSelect: () => setMode("bypass") },
               ]}
             />
             {!busy && <VoiceButton v={voice} kind="home" />}
@@ -1248,7 +1260,7 @@ export function Code({
                 ask={issue ? withIssue(goal, issue) : pr ? withPr(goal, pr) : goal.trim()}
                 box={{
                   mode,
-                  fullAccess: access === "bypass",
+                  fullAccess: mode === "full",
                   engine: engine || "",
                   model,
                   account,
@@ -1270,7 +1282,7 @@ export function Code({
             {/* Run later (ide/RunLater.tsx): tonight or at a time, started as a chat while Friday is running, only in Code's column. */}
             {inColumn && !quiet && hasMachine && folder && (
               <Suspense fallback={null}>
-                <RunLater identity={identity} folder={folder.path} goal={goal} tool={engine || ""} mode={mode} fullAccess={access === "bypass"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels, issue, pr }} attached={files.length} disabled={busy} onQueued={() => setGoal("")} />
+                <RunLater identity={identity} folder={folder.path} goal={goal} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels, issue, pr }} attached={files.length} disabled={busy} onQueued={() => setGoal("")} />
               </Suspense>
             )}
             <button
@@ -1326,8 +1338,31 @@ export function Code({
               )}
             </span>
             {!folder && <span className="composer-below-note">{`${toolName || "The agent"} starts in a new project folder`}</span>}
+            {/* The sandbox (runner/sandbox.ts), at the right of where it works (Arun, 2026-11-30: "put the docker thing where the like folder
+                picker thing is under the input chat and place it to the right side"): for the tools its image has. */}
+            {hasMachine && sandboxable && (
+              <MenuButton
+                className={`where-pill${sandboxed ? " on" : " off"}`}
+                label="Sandbox"
+                // Beside "Runs on" (which computer), this says only whether it is boxed in there.
+                text={sandboxed ? "Sandbox" : "Sandbox off"}
+                mark={<Icon name="box" size={16} />}
+                items={() => [
+                  { heading: "Sandbox" },
+                  { label: "Off", icon: "server", checked: !where.sandbox, title: "Runs in the folder on the computer, as your own tools do.", onSelect: () => setWhere((w) => ({ ...w, sandbox: false })) },
+                  { label: "Docker sandbox", icon: "box", checked: where.sandbox, title: "Only this folder is mounted. Your keys and sign-ins stay outside; the tool signs in with its own token.", onSelect: () => setWhere((w) => ({ ...w, sandbox: true })) },
+                  ...(where.sandbox ? [{ heading: "" } as const, { label: "Internet access", icon: "globe" as const, multi: true, checked: where.network, sub: where.network ? "It can install packages and call APIs" : "Cut off: only its folder, no web", onSelect: () => setWhere((w) => ({ ...w, network: !w.network })) }] : []),
+                ]}
+              />
+            )}
           </div>
         )}
+      {/* Its own panel while Sandbox is on, gone when it's off (SandboxPanel.tsx): Docker, sign-in, the sandboxes there are. */}
+      {hasMachine && sandboxed && (
+        <Suspense fallback={null}>
+          <SandboxPanel identity={identity} folder={folder?.path ?? null} tool={engine || null} recents={recents} starting={busy} network={where.network} onNetwork={() => setWhere((w) => ({ ...w, network: !w.network }))} />
+        </Suspense>
+      )}
 
       {(engine || folder || picked) && !(hasMachine && folder && !(engine && tool && (!tool.path || tool.loggedIn === false))) && (
         <div className="code-ws">
@@ -1406,7 +1441,7 @@ export function Code({
       {/* Today (Today.tsx): last night's queue, work found in your repos, and Tonight, with the box's coding tool. Local edition only: it runs on this computer. */}
       {/* Friday is on iPhone: the TestFlight code and the way to pair, until a phone pairs or it is put away (PhoneAppCard.tsx). In
           Arun's own build only while the phone app has more to do (Arun, 2026-11-25: "leave all of the phone stuff out for now"). */}
-      {isLocal() && <TodayCard identity={identity} tool={engine || ""} mode={mode} fullAccess={access === "bypass"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
+      {isLocal() && <TodayCard identity={identity} tool={engine || ""} mode={mode} fullAccess={mode === "full"} model={model} box={{ account, accounts: tool?.accounts, effort, levels: effortLevels }} />}
       {/* Each project's Captain: how its project stands, what's for you and what's ready (Managers.tsx, spec 14 P3). */}
       <Suspense fallback={null}>
         <GettingStarted recents={recents} onPickFolder={() => setTimeout(() => document.querySelector<HTMLButtonElement>(".cw-drop")?.click(), 0)} />

@@ -248,7 +248,7 @@ export function CrewTalk({ entries, state, delivered, events }: { entries: TalkE
   // A task handed to one mate is a card that updates in place, and opens that mate's chat (crew-room-work.tsx TaskCard).
   const draw = (r: (typeof rows)[number]) =>
     r.facts?.task && r.facts.to ? (
-      <TaskCard key={r.key} state={state} events={events} lane={r.facts.to} toName={r.facts.toName} title={r.facts.task.title} status={r.facts.task.status} from={{ seq: 0, ts: r.facts.ts }} />
+      <TaskCard key={r.key} state={state} events={events} lane={r.facts.to} toName={r.facts.toName} title={r.facts.task.title} status={r.facts.task.status} from={{ seq: 0, ts: r.facts.ts }} fromLane={r.facts.from} fromName={r.facts.fromName} />
     ) : r.facts ? (
       <Row key={r.key} state={state} f={r.facts} />
     ) : r.node ? (

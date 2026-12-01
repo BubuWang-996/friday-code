@@ -32,7 +32,7 @@ export function TierMeter({ tier }: { tier: RouteTier }) {
 
 export interface RouteOption {
   key: string;
-  /** Best for its value rather than its odds: says "Best value". */
+  /** Best for its price rather than its odds: then not badged at all (Arun, 2026-12-01: "get rid of this vlaue stuff and dollar signs"). */
   value?: boolean;
   label: string;
   /** Whose it is, quieter beside it: the tool a model runs in. */
@@ -84,7 +84,7 @@ export function RouteWhy({ tier, why, options, action, forecast }: { tier: Route
                 <span className="rw-room">{o.room === null ? "—" : `${Math.round(o.room * 100)}%`}</span>
               </>
             )}
-            {o.best && <span className="rw-best">{o.value ? "Best value" : "Best"}</span>}
+            {o.best && !o.value && <span className="rw-best">Best</span>}
           </li>
         ))}
       </ul>
@@ -126,9 +126,6 @@ export function saveSmartRouting(on: boolean): void {
     /* this visit only */
   }
 }
-
-/** A task's cost on a model at a glance: a dollar sign for cents, two for tens of cents, three for a dollar or more. */
-export const costMark = (usd: number) => (usd < 0.1 ? "$" : usd < 0.9 ? "$$" : "$$$");
 
 /**
  * The coding model that fits a task best, as the person types it: for each tool set up on this computer, the size of model it

@@ -27,7 +27,7 @@ export function callDoing(call: { name: string; arguments: string }): { name: st
   } catch {
     // Arguments still being written, or not JSON: the verb alone.
   }
-  const pick = ["path", "file_path", "command", "pattern", "query", "url", "name", "description"].map((k) => args[k]).find((v): v is string => typeof v === "string" && !!v.trim());
+  const pick = ["path", "file_path", "command", "pattern", "query", "url", "name", "description", "artifact", "title"].map((k) => args[k]).find((v): v is string => typeof v === "string" && !!v.trim());
   const target = pick?.trim().split(/\r?\n/)[0]!.slice(0, 120);
   return { name: call.name.slice(0, 60), ...(target ? { target } : {}) };
 }
@@ -82,6 +82,16 @@ export function doingWords(d: { name: string; target?: string }): string {
     case "use_skill":
       return t ? `Using ${cut(t, 40)}` : "Using a skill";
     default: {
+      // The crew's artifacts (artifacts.ts), as what the mate is doing in one.
+      const art = artifactAct(d.name);
+      if (art === "make") return t ? `Making ${cut(t, 40)}` : "Making an artifact";
+      if (art === "edit") return t ? `Changing ${cut(t, 40)}` : "Changing an artifact";
+      if (art === "read") return t ? `Reading ${cut(t, 40)}` : "Reading an artifact";
+      if (art === "note") return t ? `Writing a note on ${cut(t, 36)}` : "Writing a note";
+      if (art === "list") return "Looking at the room's work";
+      if (/(?:^|__)room_plan$/.test(d.name)) return "Planning the room's work";
+      // Friday's browser (browser-driver.ts): "Browsing github.com", not "Using friday".
+      if (/(?:^|__|\.)browser$/i.test(d.name)) return t && /^(https?:\/\/)?[\w-]+(\.[\w-]+)+/i.test(t) ? `Browsing ${host(t)}` : "Browsing";
       if (d.name.startsWith("mcp__")) return `Using ${d.name.split("__")[1] ?? "a tool"}`;
       if (SUBAGENT.test(d.name)) return t ? `Sending off a subagent: ${cut(t, 40)}` : "Sending off a subagent";
       return "Working";
@@ -148,6 +158,14 @@ export function draftingWords(tool: string, partial: string, n = 1): string {
     const what = field("description");
     return what ? `Briefing a subagent: ${cut(what, 40)}` : "Writing instructions for a subagent";
   }
+  const art = artifactAct(tool);
+  if (art) {
+    const name = field("title") || field("artifact");
+    if (art === "make") return name ? `Making ${cut(name, 44)}` : "Making an artifact";
+    if (art === "edit") return name ? `Changing ${cut(name, 44)}` : "Changing an artifact";
+    if (art === "note") return name ? `Writing a note on ${cut(name, 36)}` : "Writing a note";
+    return "";
+  }
   if (tool === "Write") return file() ? `Writing ${cut(file(), 48)}` : "Writing a file";
   if (tool === "Edit" || tool === "MultiEdit" || tool === "NotebookEdit") return file() ? `Writing a change to ${cut(file(), 40)}` : "Writing a change";
   if (tool === "Bash" || tool === "PowerShell") return "Writing a command";
@@ -188,4 +206,122 @@ export function runClock(ms: number): string {
 export function workingStep(agents: readonly { state: string; doing?: { name: string; target?: string }; phase?: LivePhase }[] | undefined): string | null {
   const a = agents?.find((x) => x.state === "working" && x.doing) ?? agents?.find((x) => x.state === "working");
   return a ? liveWords(a) : null;
+}
+
+/** Which of the artifacts' tools (artifacts.ts) a tool is, by its name as any coding tool gives it ("mcp__friday__edit_artifact"). */
+export function artifactAct(tool: string): "make" | "edit" | "note" | "read" | "list" | null {
+  const m = /(?:^|__|\.|\/)(make|edit|note|read)_artifact$/i.exec(tool) ?? /(?:^|__|\.|\/)(list)_artifacts$/i.exec(tool);
+  if (!m && /(?:^|__|\.|\/)update_table$/i.test(tool)) return "edit";
+  return m ? (m[1]!.toLowerCase() as "make" | "edit" | "note" | "read" | "list") : null;
+}
+
+/**
+ * An artifact a mate is writing into right now, from the part of its tool call streamed so far, for its pointer in the Work panel
+ * (Arun, 2026-11-30: "agent cursors... crews can work together on this"): which artifact (`ref`, its id or title), the passage it
+ * is changing once quoted whole (`find`), and the end of what it is typing (`typing`), letter by letter as it comes.
+ */
+export interface ArtifactDraft {
+  act: "make" | "edit" | "note";
+  ref: string;
+  /** Making one: its kind, once said. */
+  kind?: string;
+  find?: string;
+  typing?: string;
+  /** A table's cell it is setting (update_table): its row (number or first cell) and column. */
+  cell?: { row: string; column: string };
+  /**
+   * What it is making or changing drawn as the thing itself while it streams (Arun, 2026-11-30: "show the agents actually working
+   * and components appearing real time instead of just code being written"; client/work-live.tsx): a table's view as it will open
+   * (making one), the edits already written out whole, the one under way in full (`replace`, still coming while `open`), or the
+   * whole of it written anew (`content`).
+   */
+  view?: { view?: string; groupBy?: string; dateCol?: string; chart?: { x?: string; y?: string[]; type?: string } };
+  edits?: { find: string; replace: string }[];
+  replace?: string;
+  open?: boolean;
+  content?: string;
+}
+
+/** How much of what it is making or writing anew is carried with each draft: a page or a canvas whole, as the summary's head is (artifacts.ts). */
+export const DRAFT_MAX = 120_000;
+
+/** A string field's value in partial JSON: whole, or as far as it has come (`open` true), or null when its key hasn't come yet. */
+export function partialString(json: string, key: string, from = 0): { value: string; open: boolean; end: number } | null {
+  const re = new RegExp(`"${key}"\\s*:\\s*"`, "g");
+  re.lastIndex = from;
+  let m: RegExpExecArray | null = null;
+  for (let x = re.exec(json); x; x = re.exec(json)) m = x;
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  let raw = "";
+  for (; i < json.length; i++) {
+    const c = json[i]!;
+    if (c === "\\") {
+      if (i + 1 >= json.length) break;
+      raw += c + json[i + 1];
+      i++;
+      continue;
+    }
+    if (c === '"') {
+      try {
+        return { value: JSON.parse(`"${raw}"`) as string, open: false, end: i };
+      } catch {
+        return null;
+      }
+    }
+    raw += c;
+  }
+  // Unfinished: an escape cut in half is dropped, the rest read as it is.
+  const safe = raw.replace(/\\u[0-9a-fA-F]{0,3}$/, "").replace(/\\$/, "");
+  try {
+    return { value: JSON.parse(`"${safe}"`) as string, open: true, end: json.length };
+  } catch {
+    return null;
+  }
+}
+
+/** What a mate is writing into an artifact, from its streamed call (null when it isn't one, or hasn't named it yet). */
+export function artifactDraft(tool: string, partial: string): ArtifactDraft | null {
+  const act = artifactAct(tool);
+  if (act !== "make" && act !== "edit" && act !== "note") return null;
+  const ref = partialString(partial, act === "make" ? "title" : "artifact");
+  if (!ref || ref.open || !ref.value.trim()) return null;
+  const tail = (s: string) => (s.length > 600 ? s.slice(-600) : s);
+  if (act === "make") {
+    const c = partialString(partial, "content");
+    const k = partialString(partial, "kind");
+    // A table's view, as it will open: its kind of view and what it groups, dates or charts by.
+    const v = partialString(partial, "view");
+    const g = partialString(partial, "groupBy");
+    const dc = partialString(partial, "dateCol");
+    // (Its chart's columns are read in live-draft.ts withDraftParts, which the runner adds: this module loads with every page.)
+    const view = {
+      ...(v && !v.open ? { view: v.value } : {}),
+      ...(g && !g.open ? { groupBy: g.value } : {}),
+      ...(dc && !dc.open ? { dateCol: dc.value } : {}),
+    };
+    // The whole of it so far, not its tail: it is drawn as it will read, from the top (Work.tsx, work-live.tsx).
+    return { act, ref: ref.value, ...(k && !k.open ? { kind: k.value } : {}), ...(c ? { typing: c.value.length > DRAFT_MAX ? c.value.slice(0, DRAFT_MAX) : c.value } : {}), ...(Object.keys(view).length ? { view } : {}) };
+  }
+  if (act === "note") {
+    const q = partialString(partial, "quote");
+    const t = partialString(partial, "text");
+    return { act, ref: ref.value, ...(q && !q.open ? { find: q.value } : {}), ...(t ? { typing: tail(t.value) } : {}) };
+  }
+  // A table's cells: the last one named whole, and its value so far.
+  if (/update_table$/i.test(tool)) {
+    const row = partialString(partial, "row");
+    const col = partialString(partial, "column");
+    const v = partialString(partial, "value");
+    return { act, ref: ref.value, ...(row && col && !row.open && !col.open ? { cell: { row: row.value, column: col.value } } : {}), ...(v ? { typing: tail(v.value) } : {}) };
+  }
+  // An edit: the last passage quoted whole, and what is replacing it so far; the ones before it whole, to be drawn landed.
+  const f = partialString(partial, "find");
+  if (f && !f.open) {
+    const r = partialString(partial, "replace", f.end);
+    // (The edits before it, whole, are read in live-draft.ts withDraftParts, which the runner adds.)
+    return { act, ref: ref.value, find: f.value, ...(r ? { typing: tail(r.value), replace: r.value.length > DRAFT_MAX ? r.value.slice(0, DRAFT_MAX) : r.value, open: r.open } : {}) };
+  }
+  const c = partialString(partial, "content");
+  return { act, ref: ref.value, ...(c ? { typing: tail(c.value), content: c.value.length > DRAFT_MAX ? c.value.slice(0, DRAFT_MAX) : c.value } : {}) };
 }

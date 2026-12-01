@@ -8,7 +8,11 @@ import { RoomProfile } from "./TeamControls.js";
 import "./panels.css";
 // The Pull request panel loads when it is first opened: most sessions never open one (bundle budget, client-bundle.test.ts).
 const PrPanel = lazy(() => import("./PrPanel.js").then((m) => ({ default: m.PrPanel })));
+const WorkShelf = lazy(() => import("./Work.js").then((m) => ({ default: m.WorkShelf })));
 const MateSettingsBody = lazy(() => import("./TeammatePage.js").then((m) => ({ default: m.MateSettingsBody })));
+// A crew mate's screen (MateScreen.tsx), loaded once one shows: only the desktop app draws them.
+const MateScreenPane = lazy(() => import("./MateScreen.js").then((m) => ({ default: m.MateScreenPane })));
+const CanvasPane = lazy(() => import("./canvas-pane.js").then((m) => ({ default: m.CanvasPane })));
 /** A crew mate's settings as a side panel tab (TeammatePage.tsx MateSettingsBody). */
 const MateSettingsPane = ({ identity, lane }: { identity: Parameters<typeof MateSettingsBody>[0]["identity"]; lane: string }) => (
   <Suspense fallback={null}>
@@ -41,6 +45,9 @@ import { ContextMenu, isTyping, MenuButton, relTime } from "./ui.js";
 import { sourcesIn } from "./WorkPanels.js";
 import { listYield, rowLeftWithList } from "./list-yield.js";
 import { isWorkSid } from "./WorkMode.js";
+import { openArtifact } from "./artifact-open.js";
+import { closeCanvas, useCanvas } from "./canvas-open.js";
+import { onScreenNow, onShowScreen, screensOn, useScreens } from "./screen-store.js";
 
 /**
  * The workbench: everything a coding run produced, behind one set of tabs.
@@ -63,10 +70,14 @@ export type Tab =
   | "room"
   // A side thread of the room, open beside it (Teammates.tsx ThreadInPanel).
   | "thread"
+  // A crew mate's screen: the page it browses, live (MateScreen.tsx).
+  | "screen"
+  // What an agent showed, full size, to point at (canvas-pane.tsx; spec 18).
+  | "canvas"
   ;
 
 export const TAB_LABEL: Record<Tab, string> = {
-  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
+  agents: "Agents", mate: "Profile", room: "Profile", thread: "Thread", screen: "Screen", canvas: "Canvas", overview: "Tasks", tree: "Files", files: "Changes", git: "Git", pr: "Pull request", terminal: "Terminal", preview: "Preview", usage: "Usage", rules: "Rules",
   ...(isLocal() ? { preview: "Browser" } : {}), // the agents browse in it too (local/desktop-browser.ts)
 };
 /** The panels in the side panel's card, in the order people reach for them. */
@@ -79,7 +90,9 @@ const GONE: ReadonlySet<Tab> = new Set<Tab>(["agents", "rules", ...(isLocal() ? 
 /** Git is a view of Changes now (ChangesPanel): one place for what changed and how it is committed (Arun, 2026-11-16: "combine some
  *  of the panels we have, be smart"). A Git tab kept from before, or asked for anywhere, opens Changes on its Git view. */
 const MERGED: Partial<Record<Tab, Tab>> = { git: "files" };
-const offered = (t: string): t is Tab => t in TAB_LABEL && !GONE.has(t as Tab) && !MERGED[t as Tab];
+/** Tabs that come and go with what they show: opened from the chat, never from the + menu, never brought back after a reload. */
+const PASSING: ReadonlySet<Tab> = new Set<Tab>(["canvas"]);
+const offered = (t: string): t is Tab => t in TAB_LABEL && !GONE.has(t as Tab) && !MERGED[t as Tab] && !PASSING.has(t as Tab);
 const PANEL_ORDER: Tab[] = ["overview", "files", "pr", "terminal", "preview", "tree", ...(isLocal() ? [] : (["usage"] as Tab[]))];
 /** What each panel holds, under its name in the card. */
 
@@ -96,11 +109,13 @@ const PANEL_SAYS: Record<Tab, string> = {
   mate: "This crew mate's profile: who it is, how it works, and what it does on its own",
   room: "This room: who is in it, what it is for, and what it made",
   thread: "A side thread with one crew mate",
+  screen: "The page a crew mate is browsing, live",
+  canvas: "What an agent showed, full size",
   rules: "Instructions every agent follows",
   ...(isLocal() ? { preview: "Your pages and the web, where the agents browse too" } : {}),
 };
 const TAB_ICON: Record<Tab, IconName> = {
-  agents: "agent", mate: "user", room: "users", thread: "chat", overview: "list", tree: "folderOpen", files: "file", git: "gitBranch", pr: "gitPullRequest", terminal: "terminalSquare", preview: "play", usage: "chart", rules: "book",
+  agents: "agent", mate: "user", room: "users", thread: "chat", screen: "webBrowser", canvas: "image", overview: "list", tree: "folderOpen", files: "file", git: "gitBranch", pr: "gitPullRequest", terminal: "terminalSquare", preview: "play", usage: "chart", rules: "book",
   ...(isLocal() ? { preview: "webBrowser" as IconName } : {}),
 };
 
@@ -127,14 +142,8 @@ function useTabRow(tab: string, count: number) {
   useEffect(() => {
     if (!row) return;
     const edges = () => {
-      // Too many to name them all: the ones not showing keep only their icon (named on hover), rather than names cut to "D" or
-      // "Br." (2026-10-28 QA). Measured from each name's whole width, so it holds steady as it switches.
-      const tabs = [...row.querySelectorAll<HTMLElement>(".bench-tab")];
-      const named = tabs.reduce((n, t) => {
-        const name = t.querySelector<HTMLElement>(".bench-tab-name");
-        return n + t.offsetWidth + (name ? name.scrollWidth - name.clientWidth : 0) + 2;
-      }, row.querySelector<HTMLElement>(".bench-add")?.offsetWidth ?? 0);
-      row.toggleAttribute("data-compact", named > row.clientWidth + 1);
+      // Every tab keeps its name, the ones not showing too (Arun, 2026-11-30: "have the tabs always have the text next to them"):
+      // too many for the row and it scrolls, its edges faded, rather than names dropped to icons or cut to "D" (2026-10-28 QA).
       const over = row.scrollWidth > row.clientWidth + 1;
       row.toggleAttribute("data-more-before", over && row.scrollLeft > 1);
       row.toggleAttribute("data-more-after", over && row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
@@ -271,8 +280,9 @@ const chatRoom = (row: HTMLElement | null) => (row?.querySelector(".split-cols")
  * the chat (no room for both) it may take the row less a margin. The same limit on a saved width keeps a panel dragged wide on
  * one window from covering the chat on a smaller one.
  */
-const maxWidthIn = (row: HTMLElement | null) => {
-  const width = row?.clientWidth ?? innerWidth;
+const maxWidthIn = (row: HTMLElement | null) => maxWidthAt(row?.clientWidth ?? innerWidth, row);
+/** The same, for a row whose width is already known (kept by a ResizeObserver): nothing measured, so nothing laid out. */
+const maxWidthAt = (width: number, row: HTMLElement | null) => {
   const spare = width - chatRoom(row);
   return Math.max(320, spare < 320 ? width - 48 : spare);
 };
@@ -450,23 +460,37 @@ export function Workbench({
     if (tab === "tree") setFilesOpen(true);
     if (tab === "preview") setBrowserOpen(true);
   }, [tab]);
-  const crewExtra: Tab[] = [...(tab === "tree" || filesOpen ? (["tree"] as Tab[]) : []), ...(tab === "preview" || browserOpen ? (["preview"] as Tab[]) : [])];
+  // Work, always there beside a crew's chat (Work.tsx; Arun, 2026-11-30: "rework the files side panel thing for crews... it should
+  // be called work instead"): what the crew made, with the folder's files one row down in it.
+  const crewExtra: Tab[] = [...(isLocal() || tab === "tree" || filesOpen ? (["tree"] as Tab[]) : []), ...(tab === "preview" || browserOpen ? (["preview"] as Tab[]) : [])];
   // A room's panel, in the open-source edition, is its profile (Arun, 2026-11-15: "we need to have the profile be for the team
   // room too and we need to move those things over to the side panel").
   const roomHere = isLocal() && !!state.options.team && !mateHere;
-  if (mateHere) (order = ["mate"]), (tabs = ["mate", ...crewExtra]);
+  // Each crew mate's screen while it has one (MateScreen.tsx; Arun, 2026-11-30, the crew powers: "4 · A screen you can watch"): in its
+  // own chat its own, in a room each mate's of the room, a tab each. The desktop app's only.
+  const allScreens = useScreens();
+  const screenRecs = screensOn() ? allScreens.filter((r) => r.sid === sid && (mateHere ? r.lane === lane : !!state.options.team && !mateHere)) : [];
+  const [screenPick, setScreenPick] = useState<string | null>(null);
+  // Asked to show one mate's (its sign-in card), that one's tab.
+  useEffect(() => onShowScreen((s2, l) => s2 === sid && setScreenPick(l)), [sid]);
+  const screenLane = (screenPick && screenRecs.some((r) => r.lane === screenPick) ? screenPick : null) ?? (mateHere ? (lane ?? null) : (screenRecs[0]?.lane ?? null));
+  // What an agent showed, open full size (canvas-pane.tsx): a tab while it is open.
+  const canvasHere = !!useCanvas(sid);
+  if (mateHere) (order = ["mate"]), (tabs = ["mate", ...crewExtra, ...(canvasHere ? (["canvas"] as Tab[]) : [])]);
   // The room's open thread, a tab of its own while it is open.
   const openTh = useOpenThread();
   const threadHere = roomHere && openTh?.sid === sid;
-  if (roomHere) (order = ["room"]), (tabs = ["room", ...(threadHere ? (["thread"] as Tab[]) : []), ...crewExtra]);
-  else tabs = tabs.filter((t) => t !== "mate" && t !== "room" && t !== "thread");
+  if (roomHere) (order = ["room"]), (tabs = ["room", ...(threadHere ? (["thread"] as Tab[]) : []), ...crewExtra, ...(canvasHere ? (["canvas"] as Tab[]) : [])]);
+  else if (!mateHere) tabs = tabs.filter((t) => t !== "mate" && t !== "room" && t !== "thread" && t !== "screen" && (t !== "canvas" || canvasHere));
   useEffect(() => {
-    if (mateHere && tab !== "mate" && tab !== "tree" && tab !== "preview") onPick?.("mate");
-    else if (roomHere && tab !== "room" && tab !== "tree" && tab !== "preview" && !(tab === "thread" && threadHere)) onPick?.("room");
-    else if (!mateHere && !roomHere && (tab === "mate" || tab === "room" || tab === "thread")) onPick?.(order[0]!);
+    // A screen tab with no screen left to show (the window reloaded): back to the profile.
+    if (tab === "screen" && !screenLane && (mateHere || roomHere)) onPick?.(mateHere ? "mate" : "room");
+    else if (mateHere && tab !== "mate" && tab !== "tree" && tab !== "preview" && tab !== "screen" && !(tab === "canvas" && canvasHere)) onPick?.("mate");
+    else if (roomHere && tab !== "room" && tab !== "tree" && tab !== "preview" && tab !== "screen" && !(tab === "thread" && threadHere) && !(tab === "canvas" && canvasHere)) onPick?.("room");
+    else if (!mateHere && !roomHere && (tab === "mate" || tab === "room" || tab === "thread" || tab === "screen" || (tab === "canvas" && !canvasHere))) onPick?.(tabs.find((t) => t !== "canvas") ?? order[0]!);
     if ((mateHere || roomHere) && split) setSplit(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mateHere, roomHere, threadHere, tab, split]);
+  }, [mateHere, roomHere, threadHere, tab, split, screenLane, canvasHere]);
   every = order;
   // Its one panel is the Browser (Arun, 2026-10-27: "get rid of the plus buttons and logic for the side panel stuff it should only
   // be browser"): whatever else was open goes, and anything asking for another panel gets the Browser.
@@ -554,7 +578,9 @@ export function Workbench({
     listYield.set(withList - chatRoom(rowEl) < 320 && withRail - chatRoom(rowEl) >= 320);
   }, [open, full, row, rowEl]);
   useEffect(() => () => listYield.set(false), []);
-  const shown = Math.min(w, maxWidthIn(rowEl));
+  // From the row's width as last measured: read from the row here, during render, it laid the page out on every live event (soak
+  // profile, 2026-11-30).
+  const shown = Math.min(w, row ? maxWidthAt(row, rowEl) : maxWidthIn(rowEl));
   // Docked beside the chat, the panel says where its left edge is (--bench-edge: from the window's right), so on a Mac the
   // session's header buttons can sit just before it while it runs up to the top of the window (style.css, .bench-docked).
   useLayoutEffect(() => {
@@ -586,7 +612,7 @@ export function Workbench({
       off();
     };
   }, [open, over]);
-  const tabRow = useTabRow(tab, tabs.length);
+  const tabRow = useTabRow(tab, tabs.length + screenRecs.length);
   // The card of panels, opened by a key (as T3 Code's empty panel is): 1 to 9 in the card's order, while the card shows and nothing
   // is being typed.
   useEffect(() => {
@@ -890,7 +916,8 @@ export function Workbench({
           ) : mateHere || roomHere ? (
             // A crew mate's panel: Profile, and Files once opened, as the panel tabs every session has, with + to open Files
             // (Arun, 2026-11-15: "fix this design error also add a plus sign too to handle files too... like files tab").
-            <div className="bench-tabrow" role="tablist" aria-label="Panels">
+            // Too many to name them all (a screen or two beside Profile and Work): those not showing keep their icon (useTabRow).
+            <div className="bench-tabrow" role="tablist" aria-label="Panels" ref={tabRow}>
               <span className={`bench-tab${tab === "mate" || tab === "room" ? " on" : ""}`}>
                 <button type="button" role="tab" aria-selected={tab === "mate" || tab === "room"} className="bench-tab-btn mate-tab-btn" onClick={() => onPick?.(roomHere ? "room" : "mate")}>
                   <Icon name={roomHere ? "users" : "user"} size={13} />
@@ -908,6 +935,29 @@ export function Workbench({
                   </button>
                 </span>
               )}
+              {tabs.includes("canvas") && (
+                <span className={`bench-tab${tab === "canvas" ? " on" : ""}`}>
+                  <button type="button" role="tab" aria-selected={tab === "canvas"} className="bench-tab-btn" onClick={() => onPick?.("canvas")}>
+                    <Icon name={TAB_ICON.canvas} size={13} />
+                    <span className="bench-tab-name">Canvas</span>
+                  </button>
+                  <button type="button" className="bench-tab-x" aria-label="Close the canvas" title="Close the canvas" onClick={() => (closeCanvas(sid), onPick?.(roomHere ? "room" : "mate"))}>
+                    <Icon name="x" size={11} />
+                  </button>
+                </span>
+              )}
+              {screenRecs.map((r) => {
+                const on = tab === "screen" && screenLane === r.lane;
+                const who = mateOn(r.lane)?.name ?? "Mate";
+                return (
+                  <span key={r.key} className={`bench-tab${on ? " on" : ""}`}>
+                    <button type="button" role="tab" aria-selected={on} className="bench-tab-btn" onClick={() => (setScreenPick(r.lane), onPick?.("screen"))}>
+                      {onScreenNow(r) ? <i className="bench-tab-live" aria-label="live" /> : <Icon name="webBrowser" size={13} />}
+                      <span className="bench-tab-name">{who}'s screen</span>
+                    </button>
+                  </span>
+                );
+              })}
               {tabs.includes("preview") && (
                 <span className={`bench-tab${tab === "preview" ? " on" : ""}`}>
                   <button type="button" role="tab" aria-selected={tab === "preview"} className="bench-tab-btn" onClick={() => onPick?.("preview")}>
@@ -919,7 +969,14 @@ export function Workbench({
                   </button>
                 </span>
               )}
-              {tabs.includes("tree") ? (
+              {tabs.includes("tree") && isLocal() ? (
+                <span className={`bench-tab${tab === "tree" ? " on" : ""}`}>
+                  <button type="button" role="tab" aria-selected={tab === "tree"} className="bench-tab-btn" data-slot="panel.work" onClick={() => (tab === "tree" && openArtifact(sid, null), onPick?.("tree"))}>
+                    <Icon name="grid" size={13} />
+                    <span className="bench-tab-name">Work</span>
+                  </button>
+                </span>
+              ) : tabs.includes("tree") ? (
                 <span className={`bench-tab${tab === "tree" ? " on" : ""}`}>
                   <button type="button" role="tab" aria-selected={tab === "tree"} className="bench-tab-btn" onClick={() => onPick?.("tree")}>
                     <Icon name="file" size={13} />
@@ -1062,6 +1119,18 @@ export function Workbench({
       );
     // Each agent's share of the session, in the open-source edition too, with no allowance above it (Arun, 2026-11-03: "Per-agent cost").
     if (which === "mate" && lane) return <MateSettingsPane identity={identity} lane={lane} />;
+    if (which === "screen")
+      return screenLane ? (
+        <Suspense fallback={null}>
+          <MateScreenPane sid={sid} invite={invite} lane={screenLane} events={events} headSlot={which === tab ? headSlot : null} shown={on} />
+        </Suspense>
+      ) : null;
+    if (which === "canvas")
+      return (
+        <Suspense fallback={null}>
+          <CanvasPane sid={sid} invite={invite} state={state} events={events} send={send} />
+        </Suspense>
+      );
     if (which === "thread")
       return (
         <div className="msd-pane tt-thread-pane">
@@ -1076,12 +1145,21 @@ export function Workbench({
       );
     if (which === "usage") return <UsagePanel state={state} events={events} identity={identity} solo={headless || isLocal()} />;
     if (which === "rules") return <RulesPanel state={state} sid={sid} invite={invite} me={me} send={send} {...(lane ? { lane } : {})} />;
-    if (which === "tree")
-      return (
+    if (which === "tree") {
+      const tree = (
         <WithPatches sid={sid} invite={invite}>
           <TreePanel state={state} events={laneEvents} {...(lane ? { lane } : {})} sid={sid} invite={invite} onClose={onClose} bare send={send} me={me} jump={jump} />
         </WithPatches>
       );
+      // A crew's Work (Work.tsx): its artifacts, the folder's files one row down.
+      if (isLocal() && (mateHere || roomHere))
+        return (
+          <Suspense fallback={null}>
+            <WorkShelf sid={sid} invite={invite} state={state} events={events} lane={mateHere ? lane : null} files={tree} {...(jump ? { filesFirst: jump.at } : {})} />
+          </Suspense>
+        );
+      return tree;
+    }
     if (which === "files" || which === "git")
       return (
         <ChangesPanel
@@ -1354,7 +1432,10 @@ function ChangesPanel({ sid, count, agents, git }: { sid: string; count: number;
       if (d.sid === sid) setView(d.v);
     };
     addEventListener("friday:changes-view", on);
-    return () => removeEventListener("friday:changes-view", on);
+    // A repository's Commit in a session that works in several (Activity.tsx DiffCard): the Git view, which picks that one.
+    const commitIn = () => setChangesView(sid, "git");
+    addEventListener("friday:commit-in", commitIn);
+    return () => (removeEventListener("friday:changes-view", on), removeEventListener("friday:commit-in", commitIn));
   }, [sid]);
   // Drawn once each, then kept: switching back finds the git panel as it was, its open files and scroll.
   const seen = useRef(new Set<string>()).current;

@@ -11,7 +11,7 @@ import { openOutside } from "./openOutside.js";
 import type { Identity, RecentSession } from "./storage.js";
 import { isTeamSid, useTeamNow } from "./Teammates.js";
 import { answerUsage, noticeDue, useUsageSharing, WHAT } from "./UsageSharing.js";
-import { CrewFaces, markWhatsNewSeen } from "./WhatsNew.js";
+import { CrewFaces } from "./WhatsNew.js";
 import { FirstLaunch, introDue } from "./FirstLaunch.js";
 import { Switch } from "@/components/ui/switch";
 
@@ -104,9 +104,9 @@ export function Setup({ identity, recents, onDone }: { identity: Identity; recen
     if (!known) return;
     if (!identity.id || hasHistory) return void (identity.id && hasHistory && write(k));
     if (read(k) && (!unready || skipped())) return;
-    // The first welcome is someone new: the release's notes would tell them nothing the welcome doesn't (WhatsNew.tsx).
-    const first = !read(k);
-    const t = setTimeout(() => (first && markWhatsNewSeen(), setOpen(true)), 600);
+    // Someone new gets no release notes as well (WhatsNew.tsx): their data first ran this release (local/whats-new-keep.ts). Not
+    // decided here from this page's storage, which a new port or a cleared browser empties for someone who is no newcomer.
+    const t = setTimeout(() => setOpen(true), 600);
     return () => clearTimeout(t);
   }, [identity.id, hasHistory, k, unready, known]);
   useEffect(() => {

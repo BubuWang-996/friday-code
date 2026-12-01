@@ -108,5 +108,26 @@ export const TEAM_WORK_NOTE = [
   "and a video playing. Sending anything out (mail, a post, a message to someone) waits for the person's yes.",
 ].join("\n");
 
+/**
+ * The same, where the crew has artifacts (artifacts.ts; Arun, 2026-11-30: "they should all default to artifacts except for when
+ * coding"): every piece of writing, page, table or deck is an artifact, not a file in the folder; pictures, video and sound stay
+ * files. Set by the app where it keeps artifacts (useCrewArtifacts).
+ */
+export const TEAM_WORK_ARTIFACTS_NOTE = [
+  "[Friday] This task is content work, not code: you have your tools at full power for it, the browser, the person's connected",
+  "apps and MCP servers, web search, and image or video tools. Do the thing rather than describe it.",
+  "Make every piece of writing, page, table or deck an artifact with make_artifact (kind doc, page, sheet or deck), not a file in",
+  "your folder: it shows in the room's Work panel, where the person and the crew work on it with you. One piece, one artifact; a",
+  "crewmate's piece you add to with edit_artifact. When you use a source, list its link at the foot of the piece under Sources.",
+  "Pictures, video and sound stay files: name each by its path in backticks (`launch/teaser-final.mp4`) and it shows in the chat.",
+  "Sending anything out (mail, a post, a message to someone) waits for the person's yes.",
+].join("\n");
+
+let crewArtifacts = false;
+/** The app keeps artifacts for its crew: a crew mate's content work is told to make them (teamWorkNote). */
+export const useCrewArtifacts = (on: boolean) => void (crewArtifacts = on);
+/** What a crew mate is told when its task turns to content work. */
+export const teamWorkNote = () => (crewArtifacts ? TEAM_WORK_ARTIFACTS_NOTE : TEAM_WORK_NOTE);
+
 /** What a teammate is told when its task turns back to code. */
 export const TEAM_CODE_NOTE = "[Friday] This task is software again: work in your folder as a coding task, with its tests and checks; the content-work note no longer applies.";

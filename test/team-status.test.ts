@@ -111,6 +111,9 @@ test("a raw error is never a teammate's live line (Arun, 2026-10-29: \"node:inte
 test("roleWord: one or two words from the prompt, a fallback for anything else", async () => {
   const { roleWord } = await import("../src/client/team-status.js");
   assert.equal(roleWord("Builds features and fixes bugs in our code."), "Engineer");
+  assert.equal(roleWord("Your personal assistant: keeps your inbox and calendar in order."), "Assistant");
+  assert.equal(roleWord("Writes the release notes and the changelog."), "Writer", "a writer stays a writer");
+  assert.equal(roleWord("Builder"), "Engineer");
   assert.equal(roleWord("Tests every change before it ships: runs the suite."), "QA");
   assert.equal(roleWord("Leads the crew. Turns my goals into a plan and reviews."), "Lead");
   assert.equal(roleWord("Researches competitors and sums up what they ship."), "Researcher");

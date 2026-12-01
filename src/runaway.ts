@@ -156,6 +156,26 @@ export function runawayIn(events: SessionEvent[], lane: string): Runaway | null 
 }
 
 /** What the session says when it pauses a looping agent, in a person's words. */
+/**
+ * The word a person's agent gets the first time it loops in a run, in place of a pause: it keeps going, another way (Arun,
+ * 2026-11-30: "stop putting like random BS in the coding sessions that get in the way of work being done automatically"). Only a
+ * loop that carries on after it pauses the run.
+ */
+export function runawaySteer(r: Runaway): string {
+  const cmd = r.command.length > 70 ? `${r.command.slice(0, 69)}…` : r.command;
+  const what =
+    r.kind === "refused"
+      ? `was refused ${r.times} times in a row (last: \`${cmd}\`)`
+      : r.kind === "stuck"
+        ? `ran \`${cmd}\` ${r.times} times in a row, failing each time with nothing changed`
+        : r.kind === "circles"
+          ? `edited \`${cmd}\` ${r.times} times while the checks kept failing`
+          : r.kind === "repeat"
+            ? `did \`${cmd}\` ${r.times} times with nothing changed`
+            : `saw \`${cmd}\` fail ${r.times} times`;
+  return `[Friday] You ${what}. Don't repeat it: read the last error again, question what you assumed, and take a different approach. Keep going on the task without waiting for anyone.`;
+}
+
 export function runawayText(r: Runaway): string {
   const cmd = r.command.length > 70 ? `${r.command.slice(0, 69)}…` : r.command;
   if (r.kind === "refused") return `Stopped: it was refused ${r.times} times in a row (last: \`${cmd}\`). Friday paused it rather than let it look for a way round. Tell it to carry on, or what to do instead.`;

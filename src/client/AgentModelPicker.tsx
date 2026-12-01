@@ -13,7 +13,7 @@ import type { Identity } from "./storage.js";
 import { planLimits, startTeam } from "./edition.js";
 import { floating, placeCard, Switch, uiZoom, useDismiss } from "./ui.js";
 import { splitTools, toolOrder } from "./engines.js";
-import { costMark, type RouteHint } from "./RouteWhy.js";
+import type { RouteHint } from "./RouteWhy.js";
 import { forValue } from "../routing.js";
 import "./model-picker.css";
 
@@ -435,7 +435,7 @@ export function AgentModelPicker({
             <span className="amp-tool-name">{label}</span>
             {!(ready && key !== "friday") && <span className="amp-tool-word">{word}</span>}
           </span>
-          {best && <span className="amp-best">{route!.bestForValue ? "Best value" : "Best"}</span>}
+          {best && !route!.bestForValue && <span className="amp-best">Best</span>}
         </button>
       );
     };
@@ -446,14 +446,13 @@ export function AgentModelPicker({
       const f = fits.find((x) => x.model === id);
       return !!f && forValue(f, fits);
     };
-    /** A model weighed for the task being typed: how likely it gets it right, and what a task costs on it. */
+    /** A model weighed for the task being typed: how likely it gets it right. No price or "Best value" (Arun, 2026-12-01: "get rid of this vlaue stuff and dollar signs"). */
     const oddsOf = (id: string) => {
       const f = engine ? route?.fits[engine]?.find((x) => x.model === id) : undefined;
       if (!f) return null;
       return (
-        <span className="mp-fit" title={`${Math.round(f.success * 100)}% likely to get this right${f.runs ? `, from benchmarks and ${f.runs} run${f.runs === 1 ? "" : "s"} here` : f.est ? " (estimated)" : ""}; about $${f.cost.toFixed(2)} a task`}>
+        <span className="mp-fit" title={`${Math.round(f.success * 100)}% likely to get this right${f.runs ? `, from benchmarks and ${f.runs} run${f.runs === 1 ? "" : "s"} here` : f.est ? " (estimated)" : ""}`}>
           {f.out ? <span className="model-pop-meta">{f.out}</span> : <span className="mp-odds">{Math.round(f.success * 100)}%</span>}
-          <span className="mp-cost">{costMark(f.cost)}</span>
         </span>
       );
     };
@@ -479,7 +478,7 @@ export function AgentModelPicker({
           <span className="amp-model-text">
             <span className="amp-model-name">
               {name}
-              {best && <span className="amp-best">{bestForValue(id) ? "Best value" : "Best"}</span>}
+              {best && !bestForValue(id) && <span className="amp-best">Best</span>}
             </span>
             {/* Names only (Arun, 2026-11-05: "get rid of the scondary text"): a row says more only when it can't be picked. */}
             {!allowed && fridaySide.proName && <span className="amp-model-meta">{fridaySide.proName}</span>}
@@ -586,7 +585,7 @@ export function AgentModelPicker({
         <button key={`${t}|${id || "default"}`} type="button" data-row role="menuitemradio" aria-checked={on} className="mpc-row" data-on={on || undefined} disabled={!allowed} title={allowed ? undefined : `On ${fridaySide.proName}`} onClick={() => take(t, id)}>
           {mark && <span className="mpc-mark" aria-hidden>{mark}</span>}
           <span className="mpc-name">{name}</span>
-          {best && <span className="amp-best">{bestForValue(id) ? "Best value" : "Best"}</span>}
+          {best && !bestForValue(id) && <span className="amp-best">Best</span>}
           {t === engine && t !== "" && oddsOf(id)}
           <span className="mpc-word">{word}</span>
           <span className="mpc-check" aria-hidden>{on && <Icon name="check" size={13} />}</span>

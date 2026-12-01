@@ -164,7 +164,9 @@ export function roleWord(role: string): string {
     [/\bmarketing|\bseo\b|social|\bcontent\b/, "Marketing"],
     [/\bproduct\b|\bspecs?\b|requirements|roadmap/, "Product"],
     [/\bfinish(es)?\b|leaves open|loose ends/, "Finisher"],
-    [/\bbuilds?\b|\bengineer|fixes bugs|\bfeatures?\b|\bcode\b|\bimplement|refactor|\bmigrat/, "Engineer"],
+    // An assistant: errands, the inbox, the calendar, the person's day (Arun, 2026-11-30: "show the roles... like assistant, engineer").
+    [/\bassistant\b|\berrands?\b|\binbox\b|\bcalendar\b|\bschedul|\bpersonal\b|\breminders?\b/, "Assistant"],
+    [/\bbuild(s|er)?\b|\bengineer|fixes bugs|\bfeatures?\b|\bcode\b|\bimplement|refactor|\bmigrat/, "Engineer"],
   ];
   return words.find(([re]) => re.test(r))?.[1] ?? "Generalist";
 }

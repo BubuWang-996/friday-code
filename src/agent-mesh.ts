@@ -33,6 +33,8 @@ import { COMPUTER_ACTIONS, type ComputerAct, type ComputerAction } from "./runne
 import { APP_INSTRUCTIONS, APP_TOOLS } from "./app-tools.js";
 import { loopBetween } from "./team-away.js";
 import { SKILL_TOOLS } from "./team-skills.js";
+import { ARTIFACT_TOOLS } from "./artifacts.js";
+import type { GoAhead } from "./guardrails.js";
 import { proofText, taskProof } from "./team-proof.js";
 import { keepProofShot, postProof, PROOF_TOOL } from "./team-proof-tool.js";
 
@@ -162,6 +164,11 @@ export interface MeshResult {
   content?: unknown[];
   /** computer: the action for the runner on the agent's computer to do there (runner/computer.ts), checked here. */
   computer?: ComputerAct;
+  /**
+   * chrome (chrome-link.ts): a click the person says yes to first. The runner asks it as a go-ahead of this kind (trusted kinds
+   * and Away as for any other), and on a yes calls the tool again with `pass`, which only it is given.
+   */
+  goAhead?: { tag: GoAhead; item: string; why: string; pass: string };
 }
 
 /** What preview_screenshot asks the runner to capture: a page on its own machine, at this size. */
@@ -580,7 +587,7 @@ export const TEAMMATE_TOOL: MeshToolDef = {
 export const ROUTINE_TOOL: MeshToolDef = {
   name: "manage_routine",
   description:
-    "A crew mate's routines: work it does by itself on a schedule (every day at 9, weekday mornings, every few hours), in its own chat or a new thread of its own each time, reporting there. When the person asks a crew mate (you, if you are one) to do something regularly, make it that crew mate's routine with this: manage_automation is for scheduled Code sessions, and only when the person asks for one. list: its routines and when each runs next. create: a name, what it is asked each run (a complete instruction: what to do, where, and what to report), and when. update: change what it does, when, or where. pause / resume / delete. run: run it now. teammate: whose, by name; yours if you are a crew mate and leave it out.",
+    "A crew mate's routines: work it does by itself on a schedule (every day at 9, weekday mornings, every few hours), in its own chat or a new thread of its own each time, reporting there. When the person asks a crew mate (you, if you are one) to do something regularly, make it that crew mate's routine with this: manage_automation is for scheduled Code sessions, and only when the person asks for one. list: its routines and when each runs next. create: a name, what it is asked each run (a complete instruction: what to do, where, and what to report), and when. update: change what it does, when, or where. pause / resume / delete. run: run it now. teammate: whose, by name; yours if you are a crew mate and leave it out. A routine can wake on an event instead of a schedule (\"wake me when …\"): give `on` and no every: a GitHub repository's new issue (optionally with a label), a pull request someone else opened or a check failing on its default branch; a web page changing (looked at every 1, 6 or 24 hours); a file landing in a folder (your Inbox if no path); or a connected app's new items (an email from someone, an event about to start, or any read tool of a connected MCP server). It wakes you in your chat with what happened.",
   inputSchema: obj(
     {
       action: { type: "string", enum: ["list", "create", "update", "pause", "resume", "delete", "run"] },
@@ -594,6 +601,126 @@ export const ROUTINE_TOOL: MeshToolDef = {
       days: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, description: "With weekly: which days." },
       where: { type: "string", enum: ["chat", "thread"], description: "Where it runs: the crew mate's own chat (the default), or a new thread of its own each time." },
       quiet: { type: "boolean", description: "true (the default): a run with nothing new since the last says nothing. false: it always reports." },
+      on: {
+        type: "object",
+        description:
+          'What wakes it instead of a schedule (create, update; null on update makes it a schedule again). kind "github": repo "owner/name", event "issue" | "pr" | "ci", label (issues only). kind "page": url, hours 1 | 6 | 24. kind "folder": path (absolute or ~/…; leave out for your Inbox, ~/Friday/teammates/<Name>/Inbox). kind "app": server (a connected MCP server\'s name), and either preset "email" with match (who it is from, like *@acme.com) or "event" with match (minutes before it starts, like 15), or tool (a read or search tool of that server) with args.',
+        properties: {
+          kind: { type: "string", enum: ["github", "page", "folder", "app"] },
+          repo: { type: "string" },
+          event: { type: "string", enum: ["issue", "pr", "ci"] },
+          label: { type: "string" },
+          url: { type: "string" },
+          hours: { type: "number", enum: [1, 6, 24] },
+          path: { type: "string" },
+          server: { type: "string" },
+          preset: { type: "string", enum: ["email", "event"] },
+          match: { type: "string" },
+          tool: { type: "string" },
+          args: { type: "object" },
+        },
+      },
+    },
+    ["action"],
+  ),
+  annotations: { destructiveHint: false, openWorldHint: false },
+};
+
+/**
+ * The crew's workflows, built by a crew mate itself (workflow-tool.ts; Arun, 2026-11-30: "show the agents actually working and
+ * components appearing real time instead of just code being written"): each call a change the person sees land on the workflow's
+ * canvas, the mate's pointer on it. Offered where manage_routine is, with its rule for who may change what.
+ */
+export const WORKFLOW_TOOL: MeshToolDef = {
+  name: "manage_workflow",
+  description:
+    "The crew's workflows (Automations): a trigger, then steps each done by a crew mate (one after another, or alongside each other), checks that send work back, the person's OK, and what happens after. Use it when the person asks for a repeatable process across crew mates (\"every Friday, Ivy drafts the changelog and Rex checks it\"); manage_routine is for one mate's own recurring work. Build it a step at a time so the person sees each land on the canvas: create with a name and trigger, then add_step for each step. list / get: what there is. create: name, trigger, and optionally steps and outcomes. add_step: mate (a crew mate's name, or \"lead\"), does (a complete instruction for that mate), kind (do, check: PASS or FAIL on the work so far, approve: wait for the person's OK), alongside (true: runs beside the step it follows), after (a step number; the end if left out). update_step / remove_step: step by number. update: name, trigger, outcomes, ask, on. run: run it now (input: what to hand the first steps). delete: only workflows you made.",
+  inputSchema: obj(
+    {
+      action: { type: "string", enum: ["list", "get", "create", "add_step", "update_step", "remove_step", "update", "run", "delete"] },
+      workflow: { type: "string", description: "Which workflow (all but list and create): its name or id." },
+      name: { type: "string", description: "Its name, as the person would call it (create; update renames it)." },
+      trigger: {
+        type: "object",
+        description: 'What starts it (create, update). kind "manual" (Run now only, the default), "schedule" (every: hourly, daily, weekdays or weekly with days; at: HH:MM), "webhook", "teammate" (mate: whose finished work, on: turn or task), "board" (room: whose board finishing).',
+        properties: { kind: { type: "string", enum: ["manual", "schedule", "webhook", "teammate", "board"] }, every: { type: "string", enum: ["hourly", "daily", "weekdays", "weekly"] }, at: { type: "string" }, days: { type: "array", items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] } }, mate: { type: "string" }, on: { type: "string", enum: ["turn", "task"] }, room: { type: "string" } },
+      },
+      steps: {
+        type: "array",
+        description: "Its steps at once (create). Prefer add_step one at a time, so the person watches them land.",
+        items: { type: "object", properties: { mate: { type: "string" }, does: { type: "string" }, kind: { type: "string", enum: ["do", "check", "approve"] }, alongside: { type: "boolean" } }, required: ["does"] },
+      },
+      mate: { type: "string", description: "Who does the step (add_step, update_step): a crew mate's name, \"lead\" for the room's lead, \"me\" for you." },
+      does: { type: "string", description: "What the step does, as a complete instruction to that mate (add_step, update_step); a check's: what has to hold; an OK's: what the person is asked." },
+      kind: { type: "string", enum: ["do", "check", "approve"], description: "add_step: do (the default), check, or approve (the person's OK)." },
+      alongside: { type: "boolean", description: "add_step: runs at the same time as the step it follows." },
+      after: { type: "number", description: "add_step: the step number it goes after; the end if left out, 0 for the start." },
+      step: { type: "number", description: "update_step, remove_step: the step's number." },
+      outcomes: { type: "object", description: "When a run is through (create, update): brief (a brief in the room), notify (tell the person), pr (one pull request), then (another workflow's name to hand the result to).", properties: { brief: { type: "boolean" }, notify: { type: "boolean" }, pr: { type: "boolean" }, then: { type: "string" } } },
+      ask: { type: "string", description: "What Run now asks the person first, like \"Which feature is launching?\" (create, update)." },
+      on: { type: "boolean", description: "update: whether its trigger starts it." },
+      input: { type: "string", description: "run: what the first steps are handed." },
+    },
+    ["action"],
+  ),
+  annotations: { destructiveHint: false, openWorldHint: false },
+};
+
+/**
+ * A crew mate asking the person for an app (an MCP server set up on this computer), or more of one (Arun, 2026-11-30; mate-apps.ts):
+ * shown in its chat as a card with Read, Draft and Act and Not now / Allow, only for it. Offered in crew sessions; answered for
+ * crew mates only.
+ */
+export const APP_TOOL: MeshToolDef = {
+  name: "request_app",
+  description:
+    "Ask the person for an app you don't have (their email, calendar, Slack, GitHub, Notion: an MCP server connected on this computer), or a higher level of one you have. Read only looks things up; Draft also prepares things for the person to send (drafts, invites); Act does it all, still asking before it speaks for them, ships or spends. Ask for the least that does the job. They see it as a card in your chat with your why; end your turn after asking, and their answer comes as your next message. What they give is yours from your next turn.",
+  inputSchema: obj(
+    {
+      app: { type: "string", description: "The app, as the person would name it: Google Calendar, Gmail, Slack, GitHub." },
+      level: { type: "string", enum: ["read", "draft", "act"], description: "How far you need to go with it." },
+      why: { type: "string", description: "One line the person reads: what you need it for, now." },
+    },
+    ["app", "level", "why"],
+  ),
+  annotations: { destructiveHint: false, openWorldHint: false },
+};
+
+/**
+ * A crew mate's goals (teammate-goals.ts; Arun, 2026-11-30: "truly enhance capabilities of these crew mates"): what it works toward on
+ * its own, a number read on a schedule or a thing to get done by a date. The person sets one on its page, or asks it ("Ivy, own
+ * this goal") and it makes it here; each goal check, it records the number and suggests next steps, doing those that need no
+ * go-ahead where allowed. Offered where manage_routine is.
+ */
+export const GOAL_TOOL: MeshToolDef = {
+  name: "manage_goal",
+  description:
+    "A crew mate's goals: what it works toward on its own (a number to reach or stay under, read on a schedule, or something to get done by a date), checked like a routine in its own chat. list: its goals, where each stands, and their steps. create: when the person asks a crew mate (you, if you are one) to own a goal: a title, the target and how to read it, the due date, and when to check. record: the number you just read (value, and note: where from). steps: suggest next steps (up to three at a time): each a short line (text), how you'd do it (why), and needs: the go-ahead it needs (outside: posts, emails, messages as the person; ship: merging, releasing, deploying; delete: what isn't yours; money; keys; computer), left out when it needs none. Steps that need no go-ahead you may start yourself (state doing) when the goal allows it; the rest wait for the person's go (state waiting) and show in the chat with a button. step: change one step's state (doing, done, waiting) by its id. stuck: behind with nothing new to try: say so once, and goal checks stay quiet until something moves. update, pause, resume, done, delete: as the person asks. teammate: whose, by name; yours if you are a crew mate and leave it out.",
+  inputSchema: obj(
+    {
+      action: { type: "string", enum: ["list", "create", "record", "steps", "step", "stuck", "update", "pause", "resume", "done", "delete"] },
+      teammate: { type: "string", description: "The crew mate whose goals these are, by name. Yours if you are a crew mate and leave it out." },
+      goal: { type: "string", description: "Which goal (all but list and create): its id or title from list. Left out when there is only one." },
+      title: { type: "string", description: "The goal in the person's words (create, update): \"Reach 1,500 downloads a week\"." },
+      target: { type: "number", description: "The number to reach, or stay at or under (create, update). Leave out for a goal that is just done or not." },
+      direction: { type: "string", enum: ["up", "down"], description: "up: reach at least the target (the default); down: stay at or under it." },
+      unit: { type: "string", description: "What the number counts, said after it: \"downloads a week\"." },
+      metric: { type: "string", description: "How to read the number, exactly enough to read it again each check: the source and the window (create, update)." },
+      due: { type: "string", description: "YYYY-MM-DD it is due by (create, update)." },
+      every: { type: "string", enum: ["hourly", "every", "daily", "weekdays", "weekly"], description: "How often it is checked (create, update). Daily if left out." },
+      time: { type: "string", description: "When it is checked (create, update): 24-hour HH:MM, this computer's time. 09:00 if left out." },
+      suggest: { type: "boolean", description: "Whether it suggests next steps (create, update). true if left out." },
+      act: { type: "boolean", description: "Whether it does the steps that need no go-ahead by itself (create, update). true if left out." },
+      value: { type: "number", description: "The number you read (record)." },
+      at: { type: "string", description: "With record: YYYY-MM-DD for a past reading from the source's own history, to fill in the chart on a first check. Leave out for now." },
+      note: { type: "string", description: "A few words: where you read it, or what moved it (record); what you tried (stuck)." },
+      steps: {
+        type: "array",
+        description: "The next steps (steps).",
+        items: { type: "object", properties: { text: { type: "string" }, why: { type: "string" }, needs: { type: "string", enum: ["outside", "ship", "delete", "money", "keys", "computer"] }, state: { type: "string", enum: ["suggested", "doing", "done", "waiting"] }, button: { type: "string", description: "The word on its go button, for one that waits: \"Post it\", \"Merge it\"." } }, required: ["text"] },
+      },
+      step: { type: "string", description: "Which step (step): its id." },
+      state: { type: "string", enum: ["doing", "done", "waiting"], description: "Its new state (step)." },
     },
     ["action"],
   ),
@@ -836,8 +963,18 @@ export class AgentMesh {
   proofFiles: ((sid: string, data: Buffer, type: string) => Promise<string>) | null = null;
   /** manage_teammate (TEAMMATE_TOOL): where it is offered, and the call. Set by the app. */
   teammateTool: { offered(sid: string): Promise<boolean>; call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /** The crew's artifacts (artifacts.ts ARTIFACT_TOOLS): where offered, and the call. Set by the app. */
+  artifactTools: { offered(sid: string): Promise<boolean>; call(sid: string, lane: string, name: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /** The person's own Chrome (chrome-link.ts chromeTool): offered to crew mates while it is connected. Set by the app. */
+  chromeTools: { offered(sid: string): Promise<boolean>; call(sid: string, lane: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<MeshResult> } | null = null;
   /** manage_routine (ROUTINE_TOOL): a crew mate's routines, offered where manage_teammate is. Set by the app. */
   routineTool: { call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /** manage_workflow (WORKFLOW_TOOL): the crew's workflows, offered where manage_routine is. Set by the app. */
+  workflowTool: { call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /** request_app (APP_TOOL): a crew mate asking for an app, offered in crew sessions. Set by the app. */
+  appRequest: { offered(sid: string): Promise<boolean>; call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
+  /** manage_goal (GOAL_TOOL): a crew mate's goals, offered where manage_routine is. Set by the app. */
+  goalTool: { call(sid: string, lane: string, args: Record<string, unknown>): Promise<MeshResult> } | null = null;
   /**
    * What the lead is told besides the reports when all the work it gave out is done, in a team: the goal again and how to land it
    * (merge, test, one PR, the morning brief) while the person is away. Set by the app; null or "" adds nothing.
@@ -904,8 +1041,11 @@ export class AgentMesh {
     // The computer, when its owner turned it on there (the runner says, with its OS).
     if (computerOs) l = { tools: [...l.tools, computerTool(computerOs)], instructions: `${l.instructions} The computer tool sees and uses this computer's screen, mouse and keyboard, for desktop apps and what nothing else reaches; the person is asked once and watches.` };
     if (this.appTools) l = { tools: [...l.tools, ...APP_TOOLS], instructions: `${l.instructions}${APP_INSTRUCTIONS}` };
-    if (this.teammateTool && (await this.teammateTool.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, TEAMMATE_TOOL, ...(this.routineTool ? [ROUTINE_TOOL] : [])] };
+    if (this.teammateTool && (await this.teammateTool.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, TEAMMATE_TOOL, ...(this.routineTool ? [ROUTINE_TOOL] : []), ...(this.workflowTool ? [WORKFLOW_TOOL] : [])] };
+    if (this.goalTool && this.teammateTool && (await this.teammateTool.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, GOAL_TOOL] };
     if (this.skillTools && (await this.skillTools.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, ...SKILL_TOOLS] };
+    if (this.artifactTools && (await this.artifactTools.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, ...ARTIFACT_TOOLS] };
+    if (this.appRequest && (await this.appRequest.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, APP_TOOL] };
     if (this.lessons) l = { ...l, tools: [...l.tools, ...LESSON_TOOLS] };
     if (this.genUi) l = { tools: [...l.tools, ...this.genUi.tools], instructions: `${l.instructions}${this.genUi.instructions}` };
     // A team's lead steers the others (steer_agent) and puts its board right (manage_task): offered in a team session, answered
@@ -1089,10 +1229,15 @@ export class AgentMesh {
         case "save_lesson": case "search_lessons": return this.lessons ? await this.lessons.call(sid, lane, name, args) : { output: "There's no project memory here.", isError: true };
         case "manage_teammate": return this.teammateTool ? await this.teammateTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
         case "manage_routine": return this.routineTool ? await this.routineTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
+        case "manage_workflow": return this.workflowTool ? await this.workflowTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
+        case "request_app": return this.appRequest ? await this.appRequest.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
+        case "manage_goal": return this.goalTool ? await this.goalTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
+        case "make_artifact": case "edit_artifact": case "update_table": case "read_artifact": case "list_artifacts": case "note_artifact": case "room_plan": return this.artifactTools ? await this.artifactTools.call(sid, lane, name, args) : { output: "There's no crew here, so no artifacts.", isError: true };
         case "list_skills": case "use_skill": case "save_skill": return this.skillTools ? await this.skillTools.call(sid, lane, name, args) : { output: "There's no crew here.", isError: true };
         case "search_sessions": case "start_session": case "manage_automation": return this.appTools ? await this.appTools.call(sid, lane, name, args) : { output: "That isn't available here.", isError: true };
         case "show_ui": return this.genUi ? await this.genUi.call(sid, lane, args) : { output: "That isn't available here.", isError: true };
         case "update_ui": return this.genUi ? await this.genUi.call(sid, lane, args, "update_ui") : { output: "That isn't available here.", isError: true };
+        case "show": return this.genUi ? await this.genUi.call(sid, lane, args, "show") : { output: "That isn't available here.", isError: true };
         case "steer_agent": return await this.steer(sid, lane, args);
         case "manage_task": return await this.manageTask(sid, lane, args);
         case "assign_task":

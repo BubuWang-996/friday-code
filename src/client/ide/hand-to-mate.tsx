@@ -95,10 +95,11 @@ export function WithMatePanel({ chat, onClose }: { chat: MovedChat; onClose: () 
  * The column's "⋯" (More): Send to Agents, then the Crew's teammates, as faces and names, to hand the chat to. Reads the crew itself (the page is not on the
  * Crew side while Code is open), so it is as fresh as the Crew page.
  */
-export function HandMenu({ identity, busy, onPick, onSend }: { identity: Identity; busy?: boolean; onPick: (m: Mate) => void; onSend: () => void }) {
+export function HandMenu({ identity, busy, onPick, onSend, first }: { identity: Identity; busy?: boolean; onPick: (m: Mate) => void; onSend: () => void; /** The chat's own actions, above Send to Agents (the column's head keeps four buttons). */ first?: () => MenuItem[] }) {
   const team = useTeam(identity);
   const mates = team?.teammates ?? [];
   const items = (): MenuItem[] => [
+    ...(first?.() ?? []),
     // Send to Agents sits here, above the crew (Arun, 2026-11-20: Code's header kept one slot less for the tabs).
     { label: "Send to Agents", sub: "A big job carries on there", icon: "arrowUpLeft", disabled: busy, onSelect: onSend },
     { heading: "Hand to a teammate" },

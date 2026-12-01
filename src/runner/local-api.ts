@@ -21,6 +21,7 @@ import { autoUpdates, checkUpdates, setAutoUpdates, updateTool } from "./tool-up
 import { builtInKeys } from "./builtin-apps.js";
 import { addConnection, claudeCodeServers, fillDraft, nameFrom, parseConnection, readStore, removeConnection, retestConnection, setClaudeCodeShared, startSignin, updateConnection, viewOf, type Draft } from "./connections.js";
 import { askCli } from "./ask.js";
+import { appCall, appScreen } from "./mcp-apps.js";
 import { findWork, shownFile, workKind, workType } from "../work-files.js";
 import { installSkill } from "./tool-commands.js";
 import { ideOp } from "./ide-ops.js";
@@ -47,6 +48,9 @@ import { stopVscode, vscodeCancel, vscodeCommand, vscodeInstall, vscodeMarketpla
 import { changedSince, citedLines, codeGraph, lineCounts, readForPage, surveyRepo } from "./dive.js";
 import { ownContext, ownContextSave } from "./own-context.js";
 import { addOwnModels, detectLocal, discoverModels, listOwnModels, ownComplete, ownVision, ownWindow, removeOwnModel, saveOwnModel, testOwnModel } from "./own-models.js";
+import { sandboxStateDir } from "./sandbox.js";
+import { buildImage, clearIdle, clearSandbox, docker, dockerState, loginHere, loginState, removeOldImages, sandboxOf, saveSetupFrom, shellIn, stopAll, saveToken, saveVar, sandboxStatus, setResources, setupView, signIns, signInInside, startDocker, stopDocker, stopSandbox, variables } from "./sandbox-manage.js";
+import { imagePlan, loadSetup } from "./sandbox-setup.js";
 
 /**
  * Everything Friday can ask someone's machine to do on their behalf: what
@@ -182,6 +186,9 @@ export const HOST_METHODS = [
   "connections.remove",
   "connections.claude",
   "connections.signin",
+  // A server's own screen for one of its tools (MCP Apps, mcp-apps.ts), and its tools called from that screen once the person says yes.
+  "mcpapp.screen",
+  "mcpapp.call",
   "gh-login",
   "clone",
   "start",
@@ -377,7 +384,24 @@ async function accountRows(tool: AccountTool, bin: string, always = false): Prom
 /** When each tool's kept model list was last looked at again (see `models`): at most once in ten minutes. */
 const lookedAgain = new Map<string, number>();
 
+/** Quiet starts (`ifOffline`) under way, by `${sid}|${lane}`: a second one waits for the first rather than starting its own. */
+const quietStarts = new Map<string, Promise<unknown>>();
+
 export async function callHost(method: string, params: Record<string, unknown> = {}, ctx: HostContext): Promise<unknown> {
+  // Two windows bringing the same lane back at once both found nothing attached (the runner is only listed once its start is
+  // done) and both started one, the second stopping the first mid-turn (stability audit, 2026-11-30). The second now waits.
+  if (method === "start" && params.ifOffline === true && str(params.lane, 40)) {
+    const key = `${str(params.sid, 64)}|${str(params.lane, 40)}`;
+    const going = quietStarts.get(key);
+    if (going) return going.then((r) => ({ ...(r as object), already: true }));
+    const p = callHostNow(method, params, ctx);
+    quietStarts.set(key, p);
+    return p.finally(() => quietStarts.delete(key));
+  }
+  return callHostNow(method, params, ctx);
+}
+
+async function callHostNow(method: string, params: Record<string, unknown> = {}, ctx: HostContext): Promise<unknown> {
   const home = homedir();
   // "~\code" is as valid as "~/code" for someone typing on Windows.
   const at = (p: unknown) => path.resolve(str(p, 600).replace(/^~(?=$|[\\/])/, home) || home);
@@ -811,6 +835,10 @@ export async function callHost(method: string, params: Record<string, unknown> =
     }
     case "connections.parse":
       return { drafts: parseConnection(str(params.text, 20_000)) };
+    case "mcpapp.screen":
+      return { screen: await appScreen(str(params.server, 120), str(params.tool, 200)) };
+    case "mcpapp.call":
+      return { result: await appCall(str(params.server, 120), str(params.tool, 200), params.args && typeof params.args === "object" ? (params.args as Record<string, unknown>) : {}) };
     case "connections.add": {
       const d = params.draft as Draft | undefined;
       if (!d || typeof d !== "object" || !["stdio", "http", "sse"].includes(String(d.transport))) throw new Error("Paste the server again.");
@@ -967,9 +995,17 @@ export async function callHost(method: string, params: Record<string, unknown> =
         mode: (["plan", "edits", "full"].includes(String(params.mode)) ? params.mode : "full") as EngineMode,
         // Chosen automatically for the host's own work: what was picked by hand, which everyone else's turns are held to.
         ...(["plan", "edits", "full"].includes(String(params.handMode)) ? { handMode: params.handMode as EngineMode } : {}),
-        // Auto without the go-ahead list, chosen by the person (EngineInfo.fullAccess); a teammate never runs so. A restart that
-        // doesn't say (a model or account switch, a reconnect) keeps what the lane had: only the mode menu says it either way.
-        ...((params.fullAccess === true || (params.fullAccess === undefined && ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.fullAccess)) && !str(params.keepAs, 40) ? { fullAccess: true } : {}),
+        // Full access is what a person's full mode is (runner.ts autoGuarded); a Captain's own agent, acting on its own, is held to the
+        // go-ahead list as a crew mate is (`guard`).
+        // A restart that doesn't say (a model or account switch, a reconnect) keeps what the lane had.
+        ...(params.guard === true || (params.guard === undefined && !str(params.keepAs, 40) && ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.guarded) ? { guard: true } : {}),
+        // In a Docker sandbox (sandbox.ts); a restart that doesn't say keeps what the lane had.
+        ...((): { sandbox?: { network: boolean } } => {
+          const sb = params.sandbox as { network?: unknown } | undefined | null;
+          if (sb && typeof sb === "object") return { sandbox: { network: sb.network !== false } };
+          const had = params.sandbox === undefined ? ctx.runners.get(`${sid}|${str(params.lane, 40) || "main"}`)?.sandbox : undefined;
+          return had ? { sandbox: had } : {};
+        })(),
         lane: str(params.lane, 40) || undefined,
         newLane: str(params.newLane, 40) || undefined,
         branch: raceBranch || str(params.branch, 100) || undefined,
@@ -1287,6 +1323,74 @@ export async function callHost(method: string, params: Record<string, unknown> =
         if (models.length) return { models };
       }
       return { models: [] };
+    }
+    // The new-thread page's sandbox panel (sandbox-manage.ts; Arun, 2026-11-30: "spin up and manage the sandboxes within friday"):
+    // how Docker, the image, the tools' sign-in and each lane's sandbox stand, and what it can do to them.
+    case "sandbox.status":
+      return await sandboxStatus(str(params.folder, 600) || undefined);
+    case "sandbox.docker":
+      // Answered at once: the page follows the start or stop by sandbox.status, counting, rather than waiting a minute on this.
+      void (params.do === "stop" ? stopDocker() : startDocker((l) => ctx.log?.(l)));
+      return { docker: await dockerState() };
+    // Set up (sandbox-setup.ts): every tool that can go in and how each signs in; the folder's setup; variables; Colima's size.
+    case "sandbox.setup":
+      if (params.save) await saveSetupFrom({ tools: params.tools, signIn: params.signIn, folder: str(params.folder, 600) || undefined, setup: params.setup });
+      return await setupView(str(params.folder, 600) || undefined);
+    case "sandbox.image": {
+      // Built for the folder with its tools as picked; "fresh" rebuilds it from scratch with the latest of each (Update tools).
+      // No folder (a new one, made as the thread starts): the image of a folder with nothing in it, as sandbox.status reads it.
+      const folder = str(params.folder, 600) || path.join(sandboxStateDir(), "new-folder");
+      {
+        const setup = await loadSetup();
+        void buildImage(await imagePlan(setup, folder), params.fresh === true, setup.tools);
+      }
+      return { ok: true };
+    }
+    case "sandbox.signin": {
+      const folder = str(params.folder, 600);
+      const tool = str(params.tool, 20) as EngineTool;
+      const plan = await imagePlan(await loadSetup(), folder);
+      if (!(await docker(["image", "inspect", plan.tag], 8000)).ok) throw new Error("Its image isn't built yet: Update image first.");
+      return await signInInside(tool, plan.tag);
+    }
+    case "sandbox.login":
+      // Claude Code's own sign-in for sandboxes, on this computer's login: what it hands back goes to sandbox.env, never here.
+      await loginHere(str(params.tool, 20) as EngineTool, params.stop === true);
+      return { login: loginState() };
+    case "sandbox.token":
+      // The value goes to sandbox.env and nowhere else: never logged, never answered back.
+      await saveToken(str(params.tool, 20) as EngineTool, typeof params.value === "string" ? params.value : "");
+      return { signIns: await signIns() };
+    case "sandbox.var":
+      // A value too: kept in sandbox.env, never answered back.
+      await saveVar(str(params.name, 80), params.remove === true ? null : typeof params.value === "string" ? params.value : "");
+      return { variables: await variables() };
+    case "sandbox.resources":
+      await setResources(Number(params.cpus), Number(params.memory));
+      return { docker: await dockerState() };
+    case "sandbox.stop": {
+      // By its id from the panel, or from its thread (session and lane) in the session's Sandbox menu.
+      const hash = str(params.hash, 20) || (await sandboxOf(str(params.session, 80), str(params.lane, 80) || undefined))?.hash || "";
+      await stopSandbox(hash);
+      return { ok: true };
+    }
+    case "sandbox.clear":
+      await clearSandbox(str(params.hash, 20), (await dockerState()).phase === "running");
+      return { ok: true };
+    case "sandbox.stopall":
+      return { stopped: await stopAll() };
+    case "sandbox.clearidle":
+      return await clearIdle((await dockerState()).phase === "running");
+    case "sandbox.prune":
+      return await removeOldImages();
+    case "sandbox.shell": {
+      const hash = str(params.hash, 20) || (await sandboxOf(str(params.session, 80), str(params.lane, 80) || undefined))?.hash || "";
+      return await shellIn(hash);
+    }
+    case "sandbox.of": {
+      // A thread's own sandbox, for its Sandbox menu: running or not, since when, what it takes.
+      const row = await sandboxOf(str(params.session, 80), str(params.lane, 80) || undefined);
+      return { sandbox: row ?? null };
     }
     case "worktree.state":
       return { state: await worktreeState(str(params.path, 600)) };

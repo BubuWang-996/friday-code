@@ -86,7 +86,7 @@ test("each message is read against the mode picked by hand, so a question's Plan
   assert.equal(pick(at("plan", "edits"), "add a logout button"), "edits");
   assert.equal(pick(at("edits"), "run the tests"), "full");
   assert.equal(pick(at("plan"), "add a logout button"), null, "Plan by hand is the person's call");
-  assert.match(reachFor(switched, "main", "fix it")!.why, /back to Auto, the mode you picked/);
+  assert.match(reachFor(switched, "main", "fix it")!.why, /back to Full access, the mode you picked/);
 });
 
 // QA, 2026-10-28: a lane with no mode on record showed "Auto" and was switched to Manual by the first change asked of it.

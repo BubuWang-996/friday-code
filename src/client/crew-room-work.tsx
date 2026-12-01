@@ -20,37 +20,34 @@ const elapsed = (since: number, now: number) => {
 export type TaskStatus = { word: string; how: string };
 
 /**
- * A task one mate gave another, as OpenBot shows a task (a card in the chat, updated in place): who has it and what it is, where it
- * stands (working with its step and plan, waiting on you, done), and pressed, that mate's own chat.
+ * A task one mate gave another, as one line in the room that updates in place (Arun, 2026-11-30: "make crew rooms feel more
+ * interconnected and coordinated"): who handed it to whom, what it is, and where it stands (working, waiting on you, done).
+ * Pressed, that mate's own chat. Its step line is in the mate's own reply; this line says only that the work moved between them.
  */
-export function TaskCard({ state, events, lane, toName, title, status, from }: { state: SessionState; events: readonly SessionEvent[]; lane: string; toName: string; title: string; status: TaskStatus; from: { seq: number; ts: number } }) {
+export function TaskCard({ state, events, lane, toName, title, status, from, fromLane, fromName }: { state: SessionState; events: readonly SessionEvent[]; lane: string; toName: string; title: string; status: TaskStatus; from: { seq: number; ts: number }; fromLane?: string; fromName?: string }) {
   const now = useNow(status.how === "work" ? 1000 : 30_000);
   const m = mateOn(lane);
+  const f = fromLane ? mateOn(fromLane) : null;
   const waiting = !!state.approvals[lane] || !!state.openQuestions?.[lane] || runOf(state, lane).status === "waiting_for_human";
   const plan = status.how === "work" || waiting ? latestPlan(events as SessionEvent[], lane) : [];
   const done = plan.filter((s) => s.done).length;
   const step = m && status.how === "work" ? plainDoing(mateStatus(m, { sid: state.id, lane }).line) : "";
   const how = waiting ? "needs" : status.how;
   const pill = waiting ? "Needs you" : status.how === "work" ? `Working · ${elapsed(from.ts, now).replace(/ \d+s$/, "")}` : status.word;
+  const tip = [title, plan.length ? `${done} of ${plan.length} steps` : "", step].filter(Boolean).join(" · ");
   return (
-    <button type="button" className="tcard" data-how={how} onClick={() => focusAgent(state.id, lane)} aria-label={`${toName}: ${title}. ${pill}. Open ${toName}'s chat`}>
-      <span className="tcard-head">
-        {m && <Face seed={m.look ?? m.name} size={18} />}
-        <b>{toName}</b>
-        <span className="tcard-title">{title}</span>
-        <span className="tcard-pill">{pill}</span>
-      </span>
-      {plan.length > 0 && how !== "done" && (
-        <span className="tcard-bar" aria-hidden>
-          <b style={{ width: `${Math.round((done / plan.length) * 100)}%` }} />
-        </span>
+    <button type="button" className="tline" data-how={how} onClick={() => focusAgent(state.id, lane)} title={tip} aria-label={`${toName}: ${title}. ${pill}. Open ${toName}'s chat`}>
+      {f && fromName && (
+        <>
+          <Face seed={f.look ?? f.name} size={16} />
+          <b>{fromName}</b>
+          <span className="tline-arrow" aria-hidden="true">→</span>
+        </>
       )}
-      {(how === "work" || how === "needs") && (
-        <span className="tcard-foot">
-          <span>{waiting ? (state.approvals[lane] ? `Asks: ${state.approvals[lane]!.items[0] ?? "a go-ahead"}` : "Asks you a question") : [plan.length ? `${done} of ${plan.length} steps` : "", step].filter(Boolean).join(" · ") || "Starting"}</span>
-          <span className="tcard-open">Open ›</span>
-        </span>
-      )}
+      {m && <Face seed={m.look ?? m.name} size={16} />}
+      <b>{toName}</b>
+      <span className="tline-title">{title}</span>
+      <span className="tline-pill">{pill}</span>
     </button>
   );
 }

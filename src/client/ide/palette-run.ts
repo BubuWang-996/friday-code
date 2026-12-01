@@ -102,9 +102,10 @@ export function runIdeAction(id: string, c: RunCtx, arg: { sid?: string; invite?
       // The column may be hidden, or showing an Ask or a Moved panel over the chat: bring the chat itself forward, then press its button.
       showCodeChat(root, chat.sid);
       c.openChat();
-      whenFound<HTMLButtonElement>(
-        'button[aria-label="Self-review"]',
-        (b) => (b.disabled ? notice("Nothing to self-review yet: the chat has no changes.") : b.click()),
+      // Its More menu holds Self-review now: the chat's head is told, once it is drawn.
+      whenFound<HTMLElement>(
+        ".ia-head-acts",
+        () => window.dispatchEvent(new CustomEvent("friday:self-review", { detail: chat.sid })),
         () => notice("Open a chat first, then self-review it"),
         20,
       );

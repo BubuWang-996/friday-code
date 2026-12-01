@@ -12,19 +12,34 @@ export interface WhatsNewNotes {
   title?: string;
   /** One sentence under the title: what the release adds up to. */
   summary: string;
-  /** Up to four, in a two-by-two grid. */
-  items: { icon: IconName; title: string; line: string }[];
+  /** Up to four, in a two-by-two grid. The sheet without a bento. */
+  items?: { icon: IconName; title: string; line: string }[];
+  /**
+   * The release as a bento of its own (Arun, 2026-12-01, of the release cover: "instead of the whats new modal thing we should have
+   * this appear with our own modal design for it"): a headline tile with what else came, then up to five tiles, the first wide, each
+   * a small piece of the app drawn by its art (whats-new-bento.tsx) over a one-line title and a one-line description.
+   */
+  bento?: { headline: string; also: string[]; tiles: { art: BentoArt; title: string; line: string }[] };
 }
 
+/** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
+export type BentoArt = "takes" | "artifact" | "sandbox" | "wakes" | "definition";
+
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.6",
-  summary: "Faster starts and a quiet idle window, teams for your crew, a code map you can read, and a cleaner look across the app.",
-  items: [
-    { icon: "zap", title: "Faster and quieter", line: "A turn no longer waits on a stalled snapshot, Claude Code switches model without restarting, and an idle window stops redrawing." },
-    { icon: "users", title: "Teams for your crew", line: "Pin your leads as tiles that glow with what they're doing, and group the crew into teams with a colour and a lead." },
-    { icon: "diagram", title: "A code map you can read", line: "Deep Dive maps the repo as tiles by where they sit. Pick one to see what it uses and what uses it." },
-    { icon: "star", title: "A cleaner look", line: "New go-ahead cards, menus, toasts and working line, one line per thread in the sidebar, and fewer words everywhere." },
-  ],
+  version: "0.4.9",
+  title: "Agents that show their work",
+  summary: "Mockups and pages in the chat, live artifacts from your crew, and sessions in a Docker sandbox.",
+  bento: {
+    headline: "Agents that show their work.",
+    also: ["Several repos in one session", "A session in its own window", "Full access, no Auto mode", "Tool hooks in the terminal"],
+    tiles: [
+      { art: "takes", title: "Show anything in the chat", line: "Mockups, pages and files as they are, opened big in the Canvas." },
+      { art: "artifact", title: "Live artifacts from your crew", line: "Written in place as you watch." },
+      { art: "sandbox", title: "Docker sandboxes", line: "A container with only its folders." },
+      { art: "wakes", title: "Crew mates wake on events", line: "An issue, a page, a file or an email." },
+      { art: "definition", title: "Go to definition", line: "⌘-click a name in any file or diff." },
+    ],
+  },
 };
 
 /** The open-source repository, to star (2026-11-25: "I want more users and stars and contributors"). */
@@ -37,13 +52,16 @@ export const notesUrl = (version: string) => `https://github.com/splashxmoon/fri
 export const releaseOf = (version: string) => version.trim().replace(/^v/, "").replace(/[-+].*$/, "");
 
 /**
- * The sheet is due only on the first start after an update (Arun, 2026-11-04: "only appears after ugrading to new version the
- * first time... like not randomly"): this Friday is a different version from the one that ran here last, these notes are this
- * version's, and they haven't been shown. Before Friday kept the last version (`last` null), someone it already knew (past the
- * welcome) counts as updated; someone new doesn't, and never sees notes for the version they installed.
+ * The sheet is due after an update until it is put away (Arun, 2026-11-04: "only appears after ugrading to new version the first
+ * time... like not randomly"; 2026-12-01: "enforce the whats new modal after updating please because sometimes it is hidden after
+ * updating"): this Friday is the notes' release, the data here first ran an earlier one (`first`, kept beside the data by
+ * local/whats-new-keep.ts: "older" for data from before that was kept), and these notes haven't been put away (`shown`, there or in
+ * this page). A fresh install's data first ran this very release, so it gets the welcome, not notes for what it just installed.
+ * Nothing is written as Friday merely starts: a start that never showed the sheet (a reload as the update landed, the welcome still
+ * up) used to count as having seen this version, and the notes never came.
  */
-export function whatsNewDue(p: { notes: string; running: string; last: string | null; shown: string | null; knew: boolean }): boolean {
+export function whatsNewDue(p: { notes: string; running: string; first: string | null; shown: (string | null)[] }): boolean {
   const now = releaseOf(p.running);
-  if (!now || p.notes !== now || p.shown === p.notes) return false;
-  return p.last ? releaseOf(p.last) !== now : p.knew;
+  if (!now || p.notes !== now || p.shown.includes(p.notes)) return false;
+  return !!p.first && p.first !== now;
 }

@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { MeshResult, MeshToolDef } from "./agent-mesh.js";
-import { ANSWERED, cleanCard, pickText, type ChangedFile, type UiCard } from "./gen-ui-model.js";
+import { answered, cleanCard, pickText, type ChangedFile, type UiCard, type VisualItem } from "./gen-ui-model.js";
+import { shotsDir } from "./work-files.js";
 import { laneName } from "./session/core.js";
 import { pendingFor, runOf } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
@@ -132,8 +133,66 @@ export const UPDATE_UI_TOOL: MeshToolDef = {
   annotations: { destructiveHint: false, openWorldHint: false },
 };
 
+const ITEM = {
+  type: "object",
+  properties: {
+    path: { type: "string", description: "A file you made: its absolute path, or relative to your folder." },
+    url: { type: "string", description: "Or a page served on this computer: http://localhost:PORT/…" },
+    label: { type: "string", description: "Its name, short: A, B and C for takes on a design." },
+    note: { type: "string", description: "A line under it." },
+  },
+  additionalProperties: false,
+};
+
+/**
+ * show: what an agent made, in the chat as it is (spec 18; Arun, 2026-11-30: "letting the coding tools them self display whatever
+ * they do on the chat"). A visual card (gen-ui-model.ts): one item drawn large, two to six as a row of cards, or takes to pick from.
+ */
+export const SHOW_TOOL: MeshToolDef = {
+  name: "show",
+  description: [
+    "Show what you made in the chat, as it is, instead of describing it or saying where it is: pictures, video, sound, a PDF, a Markdown file (drawn as a document), a CSV (as a table), an HTML page (working, with the pictures beside it) or a page you are serving on this computer (http://localhost:PORT).",
+    "One item is drawn large; two to six as a row of cards. Each opens full size in the side panel, where the person can mark a part and send you a note about it.",
+    "pick: true makes the items options to choose from (takes on a design, mockups): they pick one or ask for changes; wait: true returns their pick to this call. recommended: the label you'd pick.",
+    "For mockups of a screen, write each take as an HTML file inside the project that links the project's own stylesheet and fonts by relative path (a page loads pictures, video, sound, CSS and fonts from the folder, scripts only from public CDNs or inline), then show them with pick.",
+  ].join(" "),
+  inputSchema: {
+    type: "object",
+    properties: {
+      title: { type: "string", description: "What it is, in a few words." },
+      note: { type: "string", description: "A line under the title." },
+      items: { type: "array", items: ITEM, description: "What to show, one to six." },
+      path: { type: "string", description: "One file, in place of items." },
+      url: { type: "string", description: "One page, in place of items." },
+      pick: { type: "boolean", description: "The items are options to choose from." },
+      recommended: { type: "string", description: "pick: the label of the one you'd pick." },
+      wait: { type: "boolean", description: "pick: wait for their pick and get it as this call's answer." },
+    },
+    required: ["title"],
+    additionalProperties: false,
+  },
+  annotations: { destructiveHint: false, openWorldHint: false },
+};
+
+/** How far a shown file may be: inside the session's folders or Friday's screenshots; a picture or video anywhere on this computer. */
+async function placed(item: VisualItem, cwd: string | undefined, roots: string[]): Promise<VisualItem | string> {
+  if (!item.path) return item;
+  const abs = path.isAbsolute(item.path) ? item.path : cwd ? path.resolve(cwd, item.path) : "";
+  if (!abs) return `${item.path}: give its full path.`;
+  const full = await realpath(abs).catch(() => "");
+  const st = full ? await stat(full).catch(() => null) : null;
+  if (!st?.isFile()) return `There's no file at ${abs}.`;
+  const inside = (base: string) => ((rel) => !!rel && !rel.startsWith("..") && !path.isAbsolute(rel))(path.relative(base, full));
+  const places = [...roots, shotsDir()];
+  const bases = await Promise.all(places.map((r) => realpath(r).catch(() => "")));
+  const at = bases.findIndex((b) => b && inside(b));
+  if (item.as !== "image" && item.as !== "video" && at < 0) return `${abs} is outside your folder: copy it into your folder to show it.`;
+  // Spelled as its folder is (macOS's /var is /private/var underneath), so the chat finds it among the session's folders.
+  return { ...item, path: at >= 0 ? path.join(places[at]!, path.relative(bases[at]!, full)) : full, size: st.size };
+}
+
 export const GEN_UI_INSTRUCTIONS =
-  " show_ui draws a card in the chat: choices or pictures when the person must pick between a few concrete options (pictures for screenshots), changes after an edit worth their look, run for a test run or build they'd watch (keep it current with update_ui), select when they should tick which rows to act on, goahead before anything outward that needs their yes; for any work, stats for numbers worth a glance, draft for something written for somewhere (an email, a post) before it goes, slots to pick a time, matrix to weigh options, links for pages or pull requests, file for lines of a file, timeline for what happened or will; a table, chart, compare, form or sources where clearer than prose. With wait: true the call returns their press and you carry on. Use one where it is clearer than prose, not for every reply.";
+  " show puts what you made in the chat as it is (pictures, video, a PDF, a .md, a .csv, an .html page, a localhost page; takes on a design to pick from), rather than naming the file. show_ui draws a card in the chat: choices or pictures when the person must pick between a few concrete options (pictures for screenshots), changes after an edit worth their look, run for a test run or build they'd watch (keep it current with update_ui), select when they should tick which rows to act on, goahead before anything outward that needs their yes; for any work, stats for numbers worth a glance, draft for something written for somewhere (an email, a post) before it goes, slots to pick a time, matrix to weigh options, links for pages or pull requests, file for lines of a file, timeline for what happened or will; a table, chart, compare, form or sources where clearer than prose. With wait: true the call returns their press and you carry on. Use one where it is clearer than prose, not for every reply.";
 
 /** The most cards one run draws: a card updated counts once. */
 const MAX_CARDS_PER_RUN = 12;
@@ -240,15 +299,22 @@ export function genUiTool(store: Store, opts: { waitMs?: number; poll?: number; 
     let card: UiCard = got.card;
     if (card.kind === "changes") card = { ...card, files: await filesFrom(state.engines[lane]?.cwd, card.files ?? [], opts.git) };
     if (card.kind === "run") card = { ...card, startedAt: (before?.body.type === "ui.card" ? before.body.card.startedAt : undefined) ?? card.startedAt ?? Date.now() };
+    if (card.kind === "visual") {
+      const roots = [...new Set(Object.values(state.engines).map((e) => e.cwd).filter((c): c is string => !!c))];
+      const items = await Promise.all((card.shown ?? []).map((i) => placed(i, state.engines[lane]?.cwd, roots)));
+      const wrong = items.find((i): i is string => typeof i === "string");
+      if (wrong) return { output: wrong, isError: true };
+      card = { ...card, shown: items as VisualItem[] };
+    }
     const r = await store.append(sid, ACTOR(laneName(state, lane)), { type: "ui.card", id, card }, { lane });
     if (!r.ok) return { output: "Couldn't show it just now. Say it in your reply instead.", isError: true };
-    if (card.wait && ANSWERED.includes(card.kind)) {
+    if (card.wait && answered(card)) {
       const press = await pressOn(sid, lane, id, r.seq);
       if (press) return { output: `They answered (card ${id}):\n${press.text}\n\nExactly: ${JSON.stringify(press.card)}` };
       return { output: `Shown (id ${id}). No answer yet: it will reach you as a message starting "${pickText(card.title, "")}". Carry on with what doesn't depend on it, or end your turn.` };
     }
     if (card.kind === "run") return { output: `Shown (id ${id}). Keep it current with update_ui as results come, and done: true at the end.` };
-    if (ANSWERED.includes(card.kind)) return { output: `Shown (id ${id}). Their answer reaches you as a message starting "${pickText(card.title, "")}", with exactly what they pressed and filled in. End your turn to wait for it, unless there's work that doesn't depend on it.` };
+    if (answered(card)) return { output: `Shown (id ${id}). Their answer reaches you as a message starting "${pickText(card.title, "")}", with exactly what they pressed and filled in. End your turn to wait for it, unless there's work that doesn't depend on it.` };
     return { output: `Shown (id ${id}).` };
   };
 
@@ -272,10 +338,15 @@ export function genUiTool(store: Store, opts: { waitMs?: number; poll?: number; 
   };
 
   return {
-    tools: [GEN_UI_TOOL, UPDATE_UI_TOOL],
+    tools: [GEN_UI_TOOL, UPDATE_UI_TOOL, SHOW_TOOL],
     instructions: GEN_UI_INSTRUCTIONS,
     call(sid: string, lane: string, args: Record<string, unknown>, name = "show_ui"): Promise<MeshResult> {
-      return name === "update_ui" ? update(sid, lane, args) : show(sid, lane, args);
+      if (name === "update_ui") return update(sid, lane, args);
+      if (name === "show") {
+        const one = args.path || args.url ? [{ path: args.path, url: args.url, label: args.label }] : [];
+        return show(sid, lane, { kind: "visual", title: args.title, note: args.note, items: Array.isArray(args.items) ? args.items : one, pick: args.pick, recommended: args.recommended, wait: args.wait });
+      }
+      return show(sid, lane, args);
     },
   };
 }

@@ -54,6 +54,8 @@
 .crew-face-tool svg { width: 9px; height: 9px; }
 .crew-one { display: flex; flex: 1; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; padding-right: 22px; }
 .crew-one b { flex: none; font-weight: 500; }
+/* Its role, quiet beside its name; it stays whole, and a status line after it is what gives way. */
+.crew-one-role { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .crew-one-line { min-width: 0; overflow: hidden; font-size: 12px; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); }
 .crew-one-line.s-amber { color: var(--amber); }
 .crew-one-line.s-red { color: var(--red, #e5484d); }

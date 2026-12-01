@@ -118,6 +118,14 @@ export interface Workflow {
   team?: string;
   /** Cards moved by hand on the canvas (TeamWorkflows.tsx Canvas). Drawing only: the columns are still the order. */
   layout?: WorkflowLayout;
+  /**
+   * The crew mate that last changed it with manage_workflow (workflow-tool.ts), by id, and when: the canvas shows its pointer on the
+   * steps as they arrive (Arun, 2026-11-30: "show the agents actually working and components appearing real time"). A save from the
+   * page drops it.
+   */
+  edited?: { by: string; at: number };
+  /** The crew mate that made it, by id: its to delete; anyone else's is the person's. */
+  madeBy?: string;
   created: number;
   updated: number;
 }
@@ -152,6 +160,12 @@ export interface WorkflowRunStep {
   verdict?: { pass: boolean; why: string };
   /** How many times it has been done in this run, past the first: the work sent back to it. */
   again?: number;
+  /**
+   * When its crew mate took it up (first seen claimed), and how long it took once it ended, in ms: the canvas's bar and its time
+   * counting up (Arun, 2026-11-30: "show the agents actually working"). Missing on runs from before.
+   */
+  since?: number;
+  took?: number;
 }
 
 export interface WorkflowRun {

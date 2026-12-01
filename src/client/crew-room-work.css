@@ -33,3 +33,15 @@
 .tcard-bar > b { transition: width .6s cubic-bezier(.32, .72, .24, 1); }
 .tcard-foot { line-height: 16px; color: var(--faint, var(--text-muted)); }
 html.glass .tcard { background: var(--glass-float, var(--card)); }
+
+/* ── The handed task as one line (2026-11-30): from → to, what, where it stands. Quiet until it needs you. */
+.tline { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; margin: 2px 0; padding: 5px 8px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; transition: background-color .15s ease; }
+.tline:hover { background: var(--hover); }
+.tline:focus-visible { outline: 2px solid var(--border-focus, var(--ink-2)); outline-offset: 1px; }
+.tline > b { flex: none; color: var(--ink); font-weight: 500; }
+.tline-arrow { flex: none; color: var(--faint, var(--text-muted)); }
+.tline-title { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.tline-pill { display: inline-flex; flex: none; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; background: var(--hover); color: var(--text-muted); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tline[data-how="work"] .tline-pill { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); }
+.tline[data-how="needs"] .tline-pill { background: var(--amber-soft); color: var(--amber); }
+.tline[data-how="needs"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 40%, var(--border)); }

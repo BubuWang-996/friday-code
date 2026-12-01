@@ -103,7 +103,16 @@ declare global {
       openTargets?(): Promise<{ id: string; label: string; editor: boolean }[]>;
       openIn?(target: string, path: string, line?: number): Promise<{ ok: boolean; error?: string }>;
       openFile?(file: string): Promise<{ ok: boolean; error?: string }>;
-      browser?: { tab(sid: string, tab: string, wcId: number): void; active(sid: string, tab: string): void; gone(sid: string): void; onOpen(fn: (ask: { sid: string; url: string }) => void): () => void };
+      browser?: {
+        tab(sid: string, tab: string, wcId: number): void;
+        active(sid: string, tab: string): void;
+        gone(sid: string): void;
+        onOpen(fn: (ask: { sid: string; url: string }) => void): () => void;
+        /** A crew mate's screen (MateScreen.tsx, from the app after this release): drawn or closed, asked for, and its steps. */
+        screen?(sid: string, lane: string, wcId: number): void;
+        onScreen?(fn: (ask: { sid: string; lane: string; url: string }) => void): () => void;
+        onScreenAct?(fn: (act: Record<string, unknown>) => void): () => void;
+      };
       /** The dock's count of what waits on you; 0 clears it. */
       setBadge?(n: number): void;
       /** Tell the app which theme is showing, so the window buttons match it. */

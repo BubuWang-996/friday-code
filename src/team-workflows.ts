@@ -63,6 +63,8 @@ export interface WorkflowDeps {
   /** Hands out what is ready on a session's board (AgentMesh.dispatch). */
   dispatch: (sid: string) => Promise<unknown>;
   log?: (what: string, e: unknown) => void;
+  /** Told whenever a workflow or one of its runs changes: the page reads them again (app.ts appChanged "workflows"). */
+  changed?: () => void;
 }
 
 /** How long a run waits for its room's board to be free before it is skipped. */
@@ -154,12 +156,17 @@ export class TeamWorkflows {
 
   async put(w: Workflow): Promise<void> {
     await this.d.redis.hset(this.key(), w.id, JSON.stringify(w));
+    this.d.changed?.();
   }
 
-  /** A workflow as the page sent it, made, or changed from `prev`. */
-  async save(input: Record<string, unknown>, prev: Workflow | null): Promise<Workflow> {
+  /**
+   * A workflow as the page sent it, made, or changed from `prev`. `by`: the crew mate changing it (manage_workflow), kept as who
+   * last edited it, and who made it when it is new; from the page, neither.
+   */
+  async save(input: Record<string, unknown>, prev: Workflow | null, by?: string): Promise<Workflow> {
     const c = cleanWorkflow(input, prev, { secret: () => randomBytes(18).toString("base64url"), schedule: (s) => validateSchedule(s as Parameters<typeof validateSchedule>[0]) });
-    const w: Workflow = { ...c, id: prev?.id ?? randomBytes(6).toString("base64url"), created: prev?.created ?? Date.now(), updated: Date.now() };
+    const madeBy = prev ? prev.madeBy : by;
+    const w: Workflow = { ...c, id: prev?.id ?? randomBytes(6).toString("base64url"), ...(madeBy ? { madeBy } : {}), ...(by ? { edited: { by, at: Date.now() } } : {}), created: prev?.created ?? Date.now(), updated: Date.now() };
     await this.put(w);
     return w;
   }
@@ -167,6 +174,7 @@ export class TeamWorkflows {
   async remove(id: string): Promise<void> {
     await this.d.redis.multi().hdel(this.key(), id).del(this.runsKey(id)).exec();
     for (const e of await this.d.redis.zrangebyscore(this.waitingKey(), "-inf", "+inf")) if (e.startsWith(`${id} `)) await this.d.redis.zrem(this.waitingKey(), e);
+    this.d.changed?.();
   }
 
   async runs(id: string, n = 30): Promise<WorkflowRun[]> {
@@ -181,6 +189,7 @@ export class TeamWorkflows {
 
   private async addRun(id: string, run: WorkflowRun): Promise<void> {
     await this.d.redis.multi().lpush(this.runsKey(id), JSON.stringify(run)).ltrim(this.runsKey(id), 0, 49).exec();
+    this.d.changed?.();
   }
 
   /** A run changed where it stands, by its id: under the workflow's lock, so two changes at once don't undo each other. */
@@ -192,6 +201,7 @@ export class TeamWorkflows {
         if (r.id !== runId) continue;
         const next = { ...r, ...change };
         await this.d.redis.lset(this.runsKey(id), i, JSON.stringify(next));
+        this.d.changed?.();
         return next;
       }
       return null;
@@ -733,8 +743,17 @@ export class TeamWorkflows {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The run's steps as a board has them: each on it with its status, name and report; the rest as they were. */
-function onBoard(run: WorkflowRun, tasks: BoardTask[]): WorkflowRunStep[] {
-  return run.steps.map((s) => ((t) => (t ? { ...s, status: t.status, name: t.name ?? s.name, ...(t.report ? { report: clip(t.report, 4000) } : {}) } : s))(tasks.find((x) => x.id === s.task)));
+function onBoard(run: WorkflowRun, tasks: BoardTask[], now = Date.now()): WorkflowRunStep[] {
+  return run.steps.map((s) =>
+    ((t) => {
+      if (!t) return s;
+      // When it was taken up, and how long it took once it ended: for the canvas's bar and its time (Arun, 2026-11-30).
+      const since = s.since ?? (t.status !== "open" ? now : undefined);
+      const ended = t.status === "done" || t.status === "blocked" || t.status === "cancelled";
+      const took = s.took ?? (ended && since ? now - since : undefined);
+      return { ...s, status: t.status, name: t.name ?? s.name, ...(t.report ? { report: clip(t.report, 4000) } : {}), ...(since ? { since } : {}), ...(took !== undefined ? { took } : {}) };
+    })(tasks.find((x) => x.id === s.task)),
+  );
 }
 
 /** A run's steps with `fresh` in place of what it had for the same steps, in the workflow's order. */

@@ -64,6 +64,8 @@ export default function MirrorEditor({
           // Long lines wrap at the panel's edge, as Claude's file panel does: a narrow panel read code by scrolling sideways (Arun,
           // 2026-11-03: "show the code without having to horizontally scroll").
           EditorView.lineWrapping,
+          // ⌘-click (Ctrl-click) looks a name up (SymbolPop.tsx) rather than adding a cursor; ⌥-click still adds one.
+          EditorView.clickAddsSelectionRange.of((e) => e.altKey),
           keymap.of([
             { key: "Mod-s", run: () => (handlers.current.onSave(), true) },
             ...closeBracketsKeymap,

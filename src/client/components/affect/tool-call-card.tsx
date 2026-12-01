@@ -55,6 +55,8 @@ export type ToolCallCardProps = {
   /** Height in px after which arguments and result are capped with a fade and "Show all" */
   maxCodeHeight?: number;
   className?: string;
+  /** The call drawn as what it is (a diff, a terminal, test counts: client/RichSteps.tsx StepBody), in place of its raw arguments and result. */
+  body?: ReactNode;
 };
 
 export type ToolCallGroupProps = {
@@ -91,6 +93,7 @@ export function ToolCallCard({
   onRetry,
   maxCodeHeight = 220,
   className,
+  body,
 }: ToolCallCardProps) {
   const id = useId();
   const [openState, setOpenState] = useState(defaultOpen);
@@ -193,8 +196,9 @@ export function ToolCallCard({
                 )}
               </div>
             )}
-            {args !== undefined && <CodeSection label="Arguments" value={args} cap={maxCodeHeight} />}
-            {result !== undefined ? (
+            {body && <div className="ui-tclc__rich">{body}</div>}
+            {!body && args !== undefined && <CodeSection label="Arguments" value={args} cap={maxCodeHeight} />}
+            {body ? null : result !== undefined ? (
               <CodeSection label="Result" value={result} cap={maxCodeHeight} />
             ) : status === "running" ? (
               <div className="ui-tclc__section">
@@ -204,7 +208,7 @@ export function ToolCallCard({
                 <p className="ui-tclc__pending">Waiting for result…</p>
               </div>
             ) : null}
-            {args === undefined && result === undefined && status === "success" && (
+            {!body && args === undefined && result === undefined && status === "success" && (
               <p className="ui-tclc__pending">No arguments or result.</p>
             )}
           </div>
@@ -310,14 +314,14 @@ function CodeSection({ label, value, cap }: { label: string; value: unknown; cap
   const [full, setFull] = useState(false);
   const [height, setHeight] = useState(0);
 
-  // Natural height of the block – decides whether it needs the cap and how far "Show all" opens
+  // Natural height of the block – decides whether it needs the cap and how far "Show all" opens. Read in the ResizeObserver's
+  // callback (it calls once on observe), where the frame's layout is done already: read at mount, each card laid the whole page out
+  // again, and a long session's feed spent more on that than on anything else (soak profile, 2026-11-30).
   useLayoutEffect(() => {
     const el = pre.current;
     const inner = el?.firstElementChild;
     if (!el || !inner) return;
-    const measure = () => setHeight(el.scrollHeight);
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => setHeight(el.scrollHeight));
     ro.observe(inner);
     return () => ro.disconnect();
   }, [text]);

@@ -157,7 +157,14 @@ for (const edition of ["hosted", "local"] as const) {
     // be there before a session draws (957.4 after, 956.9 before). To 960 on Nov 28 2026 for own models' context in 0.4.5: the ring
     // under the box for an own-model thread with Compact now, and the Compacted line's View summary / Undo in Activity.tsx (959.2
     // local, 958.8 hosted).
-    const SESSION = 960;
+    // To 964 on Nov 30 2026 for the crew powers (Arun: "truly enhance capabilities of these crew mates"): the chat's wiring for
+    // what came with them, each card and page a chunk of its own: a goal check's and a wake's why label and steps card, the
+    // Sources chips and learned line, the app ask, the sign-in card and the "On screen" dot (962.7 local, 962.2 hosted).
+    // To 966 on Dec 1 2026 for spec 18, show anything in the chat (Arun, 2026-11-30: "letting the coding tools them self display
+    // whatever they do on the chat"): a page or drawing drawn as it is written (LiveBlock DraftFrame, AnswerParts OpenFence), the
+    // side panel's Canvas tab and the chat's way to it; the cards, the Canvas and its marking load as chunks of their own
+    // (964.9 local, 964.4 hosted).
+    const SESSION = 966;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

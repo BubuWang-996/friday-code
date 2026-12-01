@@ -42,7 +42,8 @@ export interface Deps {
   tell: (sid: string, lane: string, text: string) => Promise<boolean>;
   /** `copy`: in a copy of the folder of its own (a git worktree), as a mission's threads run, several at once. */
   /** `newLane`: a new lane of that name in the session (a Captain's agent, beside it in its own session). */
-  startTool: (sid: string, me: Me, p: { tool: EngineTool; cwd: string; model?: string; lane?: string; newLane?: string; project: string; copy?: boolean }) => Promise<{ lane: string }>;
+  /** `own`: the Captain's own lane, which acts on its own and so keeps a crew mate's go-ahead list; its agents run in Full access. */
+  startTool: (sid: string, me: Me, p: { tool: EngineTool; cwd: string; model?: string; lane?: string; newLane?: string; project: string; copy?: boolean; own?: true }) => Promise<{ lane: string }>;
   /** About what a session's agents have spent, in dollars (spend.ts prices): a mission's budget is counted from its threads. */
   spent?: (sid: string) => Promise<number>;
   stop: (sid: string, me: Me, lane: string) => Promise<void>;
@@ -191,7 +192,7 @@ export function managersRun(d: Deps) {
     const sid = await d.create(`Captain · ${m.project.name}`, me, m.id);
     ownSessions.add(sid);
     await d.instruct(sid, me, managerBrief(m));
-    const { lane } = await d.startTool(sid, me, { tool: m.tool, cwd: m.project.folder, model: m.model, project: m.project.name });
+    const { lane } = await d.startTool(sid, me, { tool: m.tool, cwd: m.project.folder, model: m.model, project: m.project.name, own: true });
     // Out of the person's list once its first words and its tool are in (an instruction puts a session back on the list).
     await d.hide(sid, me).catch(() => {});
     onModel.set(m.id, m.model);
@@ -257,7 +258,7 @@ export function managersRun(d: Deps) {
     const had = onModel.get(m.id) ?? m.model;
     if (want === had || !m.sid || !m.lane) return m;
     const me = await d.me();
-    await d.startTool(m.sid, me, { tool: m.tool, cwd: m.project.folder, model: want, lane: m.lane, project: m.project.name });
+    await d.startTool(m.sid, me, { tool: m.tool, cwd: m.project.folder, model: want, lane: m.lane, project: m.project.name, own: true });
     onModel.set(m.id, want);
     const up = !!m.stepUp && want === m.stepUp;
     return (await d.managers.update(m.id, (cur) => logged({ ...cur, ...(up ? { steppedUntil: now() + 15 * 60_000 } : {}) }, { at: now(), kind: "stepped-up", text: up ? `Stepped up to ${want} for a hard one` : `Back on ${want}` }))) ?? m;
@@ -2385,7 +2386,7 @@ export function managersRun(d: Deps) {
     // On the new flow its session holds its agents: the new tool goes on its own lane there, not in a fresh session.
     if (had.tool !== next.tool && next.autonomy && next.sid && next.lane && next.on) {
       const me = await d.me();
-      await d.startTool(next.sid, me, { tool: next.tool, cwd: next.project.folder, model: next.model, lane: next.lane, project: next.project.name });
+      await d.startTool(next.sid, me, { tool: next.tool, cwd: next.project.folder, model: next.model, lane: next.lane, project: next.project.name, own: true });
       onModel.set(next.id, next.model);
       return;
     }
@@ -2400,7 +2401,7 @@ export function managersRun(d: Deps) {
     }
     if (had.model !== next.model && next.sid && next.lane && next.on) {
       const me = await d.me();
-      await d.startTool(next.sid, me, { tool: next.tool, cwd: next.project.folder, model: next.model, lane: next.lane, project: next.project.name });
+      await d.startTool(next.sid, me, { tool: next.tool, cwd: next.project.folder, model: next.model, lane: next.lane, project: next.project.name, own: true });
       onModel.set(next.id, next.model);
     }
   };

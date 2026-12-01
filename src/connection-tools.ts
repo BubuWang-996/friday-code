@@ -22,7 +22,7 @@ interface Live {
   tools: Tool[];
   fetchedAt: number;
   lastUsed: number;
-  call(method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<any>;
+  call(method: string, params: Record<string, unknown>, signal?: AbortSignal, ms?: number): Promise<any>;
   close(): void;
 }
 
@@ -34,6 +34,9 @@ const live = new Map<string, Live>();
 const opening = new Map<string, Promise<Live>>();
 /** A server that failed to open isn't tried again on every step for a minute. */
 const failedAt = new Map<string, number>();
+
+/** How long a server is given to say hello (initialize) and to list its tools: one that never answers held each step for minutes. */
+const HELLO_MS = 20_000;
 
 const keyOf = (m: Mounted) => JSON.stringify([m.name, m.transport, m.command, m.args, m.env, m.url, m.headers]);
 
@@ -63,23 +66,34 @@ async function openStdio(m: Mounted, key: string): Promise<Live> {
     else w.resolve(msg.result);
   });
   const send = (m2: Record<string, unknown>) => child.stdin!.write(`${JSON.stringify({ jsonrpc: "2.0", ...m2 })}\n`);
-  const call = (method: string, params: Record<string, unknown>, signal?: AbortSignal) =>
+  // Each call's timer and abort listener go when it is answered: a long-lived server kept one of each for every call it took.
+  const call = (method: string, params: Record<string, unknown>, signal?: AbortSignal, ms = 120_000) =>
     new Promise<any>((resolve, reject) => {
       const id = next++;
-      waiting.set(id, { resolve, reject });
-      send({ id, method, params });
-      const timer = setTimeout(() => (waiting.delete(id), reject(new Error(`${m.name} didn't answer in time.`))), 120_000);
+      const settle = () => (waiting.delete(id), clearTimeout(timer), signal?.removeEventListener("abort", onAbort));
+      const onAbort = () => (settle(), reject(new Error("Stopped.")));
+      waiting.set(id, { resolve: (v) => (settle(), resolve(v)), reject: (e) => (settle(), reject(e)) });
+      const timer = setTimeout(() => (settle(), reject(new Error(`${m.name} didn't answer in time.`))), ms);
       timer.unref?.();
-      signal?.addEventListener("abort", () => (waiting.delete(id), clearTimeout(timer), reject(new Error("Stopped."))), { once: true });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      send({ id, method, params });
     });
   const close = () => {
     try {
-      child.kill();
+      // On Windows the server runs under a shell (shell: true): killing that left the server itself running. Its whole tree goes.
+      if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => child.kill());
+      else child.kill();
     } catch {
       /* gone */
     }
   };
-  await call("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: CLIENT });
+  // A server that starts and never says hello is closed, not left running: the minute's retry started another each time.
+  try {
+    await call("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: CLIENT }, undefined, HELLO_MS);
+  } catch (e) {
+    close();
+    throw e;
+  }
   send({ method: "notifications/initialized" });
   return { key, tools: [], fetchedAt: 0, lastUsed: Date.now(), call, close };
 }
@@ -116,9 +130,9 @@ async function openHttp(m: Mounted, key: string): Promise<Live> {
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": PROTOCOL, ...(session ? { "mcp-session-id": session } : {}), ...(m.headers ?? {}) },
       body: JSON.stringify({ jsonrpc: "2.0", ...body }),
     });
-  const call = async (method: string, params: Record<string, unknown>, signal?: AbortSignal) => {
+  const call = async (method: string, params: Record<string, unknown>, signal?: AbortSignal, ms?: number) => {
     const id = next++;
-    const r = await post({ id, method, params }, signal);
+    const r = await post({ id, method, params }, signal ?? (ms ? AbortSignal.timeout(ms) : undefined));
     if (!r.ok) {
       if (live.get(key)?.call === call) live.delete(key);
       throw new Error(r.status === 401 || r.status === 403 ? `${m.name} refused its key or sign-in.` : `${m.name} answered ${r.status}.`);
@@ -128,8 +142,8 @@ async function openHttp(m: Mounted, key: string): Promise<Live> {
     if (msg.error) throw new Error(String(msg.error.message ?? "It refused."));
     return msg.result;
   };
-  await call("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: CLIENT });
-  await post({ method: "notifications/initialized" }).then((r) => r.body?.cancel().catch(() => {}));
+  await call("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: CLIENT }, undefined, HELLO_MS);
+  await post({ method: "notifications/initialized" }, AbortSignal.timeout(HELLO_MS)).then((r) => r.body?.cancel().catch(() => {}));
   return { key, tools: [], fetchedAt: 0, lastUsed: Date.now(), call, close: () => {} };
 }
 
@@ -181,7 +195,7 @@ export async function connectionTools(): Promise<AgentTool[]> {
           const tools: Tool[] = [];
           let cursor: string | undefined;
           for (let i = 0; i < 10; i++) {
-            const r = await l.call("tools/list", cursor ? { cursor } : {});
+            const r = await l.call("tools/list", cursor ? { cursor } : {}, undefined, HELLO_MS);
             tools.push(...(r?.tools ?? []));
             cursor = r?.nextCursor;
             if (!cursor) break;
@@ -210,4 +224,43 @@ export async function connectionTools(): Promise<AgentTool[]> {
     }),
   );
   return out;
+}
+
+/** A connected server by its name, as Friday's agent sees it (mountedServers), or null when it isn't on. */
+async function serverNamed(name: string): Promise<Mounted | null> {
+  return (await mountedServers("friday").catch(() => [] as Mounted[])).find((m) => m.name === name) ?? null;
+}
+
+/** A connected server's tools, names, descriptions and what they take: a crew mate's app wake picks its search tool from these (mate-wakes.ts). */
+export async function connectionToolList(server: string): Promise<{ name: string; description?: string; inputSchema?: Record<string, unknown> }[]> {
+  const m = await serverNamed(server);
+  if (!m) throw new Error(`${server} isn't connected (or is turned off) in Connections.`);
+  const l = await open(m);
+  l.lastUsed = Date.now();
+  if (Date.now() - l.fetchedAt > TOOLS_TTL_MS) {
+    const tools: Tool[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 10; i++) {
+      const r = await l.call("tools/list", cursor ? { cursor } : {});
+      tools.push(...(r?.tools ?? []));
+      cursor = r?.nextCursor;
+      if (!cursor) break;
+    }
+    l.tools = tools;
+    l.fetchedAt = Date.now();
+  }
+  return l.tools;
+}
+
+/**
+ * One tool of a connected server called by Friday itself, not an agent (Arun, 2026-11-30: crew mates woken by "an email from
+ * *@acme.com"): what it returned, its text and any structured content. Only a wake's look calls it, with a tool that reads.
+ */
+export async function callConnectionTool(server: string, tool: string, args: Record<string, unknown>): Promise<{ text: string; structured?: unknown; isError: boolean }> {
+  const m = await serverNamed(server);
+  if (!m) throw new Error(`${server} isn't connected (or is turned off) in Connections.`);
+  const l = await open(m);
+  l.lastUsed = Date.now();
+  const r = await l.call("tools/call", { name: tool, arguments: args }, AbortSignal.timeout(60_000));
+  return { text: rendered(r), ...(r?.structuredContent !== undefined ? { structured: r.structuredContent } : {}), isError: !!r?.isError };
 }

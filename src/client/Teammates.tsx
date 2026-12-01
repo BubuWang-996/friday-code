@@ -26,7 +26,7 @@ import { useMachine } from "./local.js";
 import { isLocal } from "./edition.js";
 import type { MateTool, TeammateView } from "../teammates.js";
 import { ownName, useOwnModels } from "./ownModelStore.js";
-import { describeCheckIn, isCheckIn, quietCheckIns as quietOfLog, type CheckIn } from "../teammate-checkins.js";
+import { describeCheckIn, isCheckIn, quietCheckIns as quietOfLog, wakeOf, type CheckIn } from "../teammate-checkins.js";
 import type { SessionEvent } from "../types.js";
 import { clockUntil } from "../limit-reset.js";
 import { limitLine } from "../limit-words.js";
@@ -1103,13 +1103,27 @@ export function quietCheckIns(events: readonly SessionEvent[]): Set<number> {
 /** A check-in asked of a teammate, as a line in the chat: what it was asked, and when it is asked. */
 export function CheckInLine({ text, lane, stamp }: { text: string; lane: string; stamp: ReactNode }) {
   const m = mateOn(lane);
-  const ask = text.slice("[Check-in] ".length).split("\n\n(Your ")[0]!;
+  // A wake (teammate-checkins.ts wakeText): what woke it, not the whole of what it was told.
+  const woke = wakeOf(text);
+  if (woke)
+    return (
+      <div className="tt-event">
+        <span className="tt-event-face">{m ? <Face seed={m.look ?? m.name} size={20} /> : null}</span>
+        <span className="tt-event-text">
+          <b>{m?.name ?? "A crew mate"}</b> woke on <span className="tt-event-ask">{woke.reason}</span>
+        </span>
+        <span className="tt-stamp">{stamp}</span>
+      </div>
+    );
+  // A goal's check (teammate-goals.ts): the goal's name, not the whole ask.
+  const goal = text.startsWith("[Goal] ") ? (/^\[Goal\] Check on your goal "(.+?)"/.exec(text)?.[1] ?? "") : null;
+  const ask = goal ?? text.slice("[Check-in] ".length).split("\n\n(Your ")[0]!;
   const when = /\(Your (.+?) check-in, set by/.exec(text)?.[1] ?? "";
   return (
     <div className="tt-event">
       <span className="tt-event-face">{m ? <Face seed={m.look ?? m.name} size={20} /> : null}</span>
       <span className="tt-event-text">
-        <b>{m?.name ?? "A teammate"}</b>'s check-in{when ? ` (${when})` : ""}: <span className="tt-event-ask">{ask}</span>
+        <b>{m?.name ?? "A teammate"}</b>'s {goal !== null ? "goal check" : "check-in"}{when ? ` (${when})` : ""}: <span className="tt-event-ask">{ask}</span>
       </span>
       <span className="tt-stamp">{stamp}</span>
     </div>
@@ -3063,9 +3077,9 @@ export function TeammateForm({ identity, editing, onClose = () => {}, inline, on
               </>
             )}
           </small>
-        ) : (
-        // Out of usage, it carries on with its fallbacks, in their order: the Settings panel's Fallbacks page (TeammatePage.tsx).
-        <small>Out of usage, {name.trim() || "it"} carries on with its fallbacks: Fallbacks, in its settings, sets their order and whether it asks you first.</small>
+        ) : inline ? null : (
+        // Out of usage, it carries on with its fallbacks, in their order: set under its Model, in its profile (TeammatePage.tsx), where they are listed right under this.
+        <small>Out of usage, {name.trim() || "it"} carries on with its fallbacks: its Model, in its profile, sets their order and whether it asks you first.</small>
         )}
         {toolChanged && (
           <p className="tm-note" role="status">
@@ -3760,6 +3774,8 @@ export function foldTeamTalk<T>(items: T[], kindOf: (it: T) => "show" | "talk" |
 
 /** What kind a session event is in a team's chat: the agents' talk, Friday's or coordination's, or the person's (show). */
 export function teamEventKind(e: SessionEvent, room: boolean): "show" | "talk" | "hide" {
+  // A crew mate's wake: its reply says what woke it ("Woke on · …"), so the ask isn't a line or a note of its own (Arun, 2026-11-30, the wakes mock).
+  if (e.body.type === "instruction" && wakeOf(e.body.text)) return "hide";
   if (isAgentTalk(e)) return "talk";
   // A turn the app's restart cut short picks itself up again: nothing for the room to act on.
   if (room && e.body.type === "run.ended" && /^The server restarted in the middle of /.test(e.body.error ?? "")) return "hide";

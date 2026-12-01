@@ -338,7 +338,7 @@ export type MenuItem =
   | { who: { name: string; id?: string; sub: string; /** A second line under the name, in smaller type. */ line?: string } }
   /** Anything that is not a choice: a chart, a note. Never highlighted and never closes the menu. */
   | { node: ReactNode; /** About how tall it is, so the menu is sized to hold it. */ height?: number }
-  | { label: string; /** A tooltip for the row, for what does not fit beside the name. */ title?: string; icon?: IconName; /** A mark of its own, for what no named icon can be: a company's logo. */ mark?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; disabled?: boolean; /** Greyed but still pressable: something offered that isn't part of what you have (Friday Code on Solo opens "Start a team"). */ dim?: boolean; hint?: string; /** A second line under the label, for what a choice means. */ sub?: string; /** A green dot after the label: something is happening here. */ live?: boolean; /** Just after the label's words, on its line: an agent's state as its small ring. */ after?: ReactNode; /** A button of its own at the row's end, for what can be done to the thing without choosing it: stopping a server. */ action?: MenuAction }
+  | { label: string; /** A tooltip for the row, for what does not fit beside the name. */ title?: string; icon?: IconName; /** A mark of its own, for what no named icon can be: a company's logo. */ mark?: ReactNode; onSelect: () => void; danger?: boolean; checked?: boolean; /** Ticks that go together (several may be on): read as checkboxes, not a choice of one. */ multi?: boolean; disabled?: boolean; /** Greyed but still pressable: something offered that isn't part of what you have (Friday Code on Solo opens "Start a team"). */ dim?: boolean; hint?: string; /** A second line under the label, for what a choice means. */ sub?: string; /** A green dot after the label: something is happening here. */ live?: boolean; /** Just after the label's words, on its line: an agent's state as its small ring. */ after?: ReactNode; /** A button of its own at the row's end, for what can be done to the thing without choosing it: stopping a server. */ action?: MenuAction }
   | false
   | null
   | undefined;
@@ -558,7 +558,7 @@ function MenuPopup({ anchor, items, onClose, above, beside, compact, end, trigge
           {/* A choice of several says which is chosen to a screen reader as it does by its tick (2026-10-27 audit: "Everything /
               Agent work" read with no state). */}
           <button
-            role={"checked" in it && it.checked !== undefined ? "menuitemradio" : "menuitem"}
+            role={"checked" in it && it.checked !== undefined ? ("multi" in it && it.multi ? "menuitemcheckbox" : "menuitemradio") : "menuitem"}
             {...("checked" in it && it.checked !== undefined ? { "aria-checked": !!it.checked } : {})}
             className={`menu-item ${it.danger ? "danger" : ""} ${it.dim ? "dim" : ""}`}
             disabled={it.disabled}

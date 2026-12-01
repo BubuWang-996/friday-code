@@ -34,12 +34,16 @@ export interface MeshAnswer {
   capture?: { url: string; width: number; height: number; fullPage: boolean };
   /** From the server: an action for this runner to do on its computer (agent-mesh.ts computerAsk, computer.ts). */
   computer?: import("./computer.js").ComputerAct;
+  /** From the server: a go-ahead to ask the person before the tool is called again with `pass` (agent-mesh.ts MeshResult, chrome-link.ts). */
+  goAhead?: { tag: import("../guardrails.js").GoAhead; item: string; why: string; pass: string };
 }
 
 interface Handler {
   /** The tools and the instructions, from the server. */
   tools(): Promise<MeshAnswer>;
   call(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<MeshAnswer>;
+  /** One of its tool's own hook events (tool-hooks.ts), told as it happens: answered at once, never waited on by the tool. */
+  hook?(event: Record<string, unknown>): void;
 }
 
 /**
@@ -110,6 +114,43 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 
 const stateDir = () => process.env.FRIDAY_STATE_DIR || path.join(homedir(), ".friday");
 export const shimPath = () => path.join(stateDir(), "friday-mcp.mjs");
+export const hookShimPath = () => path.join(stateDir(), "friday-hook.mjs");
+
+/**
+ * What a coding tool's own hooks run (tool-hooks.ts): the event, read from stdin as Claude Code gives it or from the last argument
+ * as Codex's notify does, posted to this runner and nothing else. A second at most, whatever happens, and it always exits 0 with
+ * nothing on stdout, so a hook never slows, blocks or steers the tool.
+ */
+export const HOOK_SHIM = `// Friday's hook for a coding tool in a Friday session. Written by Friday's runner; safe to delete.
+import { readFileSync } from "node:fs";
+const [file, event] = process.argv.slice(2);
+const done = () => process.exit(0);
+setTimeout(done, 1000).unref();
+let input = "";
+const send = async () => {
+  try {
+    const base = readFileSync(file, "utf8").trim();
+    let body = {};
+    try { body = JSON.parse(input || process.argv[4] || "{}"); } catch {}
+    const keep = {};
+    for (const k of ["hook_event_name", "tool_name", "notification_type", "message", "session_id", "type", "last-assistant-message"]) if (typeof body[k] === "string") keep[k] = body[k].slice(0, 300);
+    await fetch(base + "/hook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event, ...keep }), signal: AbortSignal.timeout(800) });
+  } catch {}
+  done();
+};
+if (process.stdin.isTTY || process.argv[4]) send();
+else { process.stdin.on("data", (d) => (input += d)); process.stdin.on("end", send); process.stdin.on("error", send); }
+`;
+
+/** The hook script on disk, written when it is missing or this runner's is newer. */
+export async function ensureHookShim(): Promise<string> {
+  const file = hookShimPath();
+  if ((await readFile(file, "utf8").catch(() => "")) !== HOOK_SHIM) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, HOOK_SHIM);
+  }
+  return file;
+}
 
 /** The script on disk, written when it is missing or this runner's is newer. */
 async function ensureShim(): Promise<string> {
@@ -142,7 +183,7 @@ function serve(): Promise<number> {
 }
 
 async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-  const m = /^\/mesh\/([\w-]{16,})\/(tools|call)$/.exec(req.url ?? "");
+  const m = /^\/mesh\/([\w-]{16,})\/(tools|call|hook)$/.exec(req.url ?? "");
   const h = m ? handlers.get(m[1]!) : undefined;
   if (!m || !h || req.method !== "POST") {
     res.writeHead(404).end();
@@ -158,6 +199,16 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse): Prom
     body = JSON.parse(raw || "{}");
   } catch {
     return void res.writeHead(400).end();
+  }
+  // A hook event: told and answered at once (the tool is waiting on its hook to exit).
+  if (m[2] === "hook") {
+    res.writeHead(204).end();
+    try {
+      h.hook?.(body as Record<string, unknown>);
+    } catch {
+      // A hook is a signal; one the runner can't read changes nothing.
+    }
+    return;
   }
   res.writeHead(200, { "content-type": "application/json" });
   res.flushHeaders();
@@ -182,7 +233,7 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse): Prom
  * Open this runner's way in, and say how its tool starts the server. `node` is the Node to run the script with (see
  * nodeForScripts); the desktop app's own binary runs it as Node only when told to.
  */
-export async function openFridayMcp(handler: Handler, node: string): Promise<{ spec: FridayMcp; url: string; close(): void }> {
+export async function openFridayMcp(handler: Handler, node: string): Promise<{ spec: FridayMcp; url: string; urlFile: string; close(): void }> {
   const [port, file] = await Promise.all([serve(), ensureShim()]);
   const token = randomBytes(18).toString("base64url");
   const url = `http://127.0.0.1:${port}/mesh/${token}`;
@@ -198,6 +249,7 @@ export async function openFridayMcp(handler: Handler, node: string): Promise<{ s
   return {
     spec: { command: node, args: [file], env: { FRIDAY_MESH_FILE: urlFile, ...asNode } },
     url,
+    urlFile,
     close: () => {
       handlers.delete(token);
       try {

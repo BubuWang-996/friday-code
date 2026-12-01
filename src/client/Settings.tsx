@@ -131,11 +131,11 @@ export function SettingsPage({
           "integrations",
           "usage",
           ...(workspace?.personal !== false ? ["members"] : []),
-          ...(isLocal() ? [] : ["outside-agents", "other-computers", "voice", "channels", "storage"]),
+          ...(isLocal() ? [] : ["outside-agents", "other-computers", "voice", "channels", "storage", "chrome"]),
         ]
       : isLocal()
         ? []
-        : ["outside-agents", "other-computers", "voice", "channels", "storage"],
+        : ["outside-agents", "other-computers", "voice", "channels", "storage", "chrome"],
   );
   const sections = SECTIONS.filter((s) => !hidden.has(s.id));
   const current = sections.find((s) => s.id === section) ?? sections[0]!;

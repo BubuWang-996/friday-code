@@ -1,4 +1,5 @@
 import { StateRing, tickEvery } from "./presence.js";
+import { focusMainWindow, openSessionWindow, soloWindow } from "./session-window.js";
 import { openKeepGoing } from "./crew-carry-open.js";
 import { dragEnds } from "./drag-end.js";
 import { isLocal, ownModel, planLimits, type SessionPlan } from "./edition.js";
@@ -86,6 +87,8 @@ import { cardShown, setCardWide, useThreadCard } from "./thread-card-store.js";
 const ThreadCard = lazy(() => import("./ThreadCard.js").then((m) => ({ default: m.ThreadCard })));
 const ThreadCardToggle = lazy(() => import("./ThreadCard.js").then((m) => ({ default: m.ThreadCardToggle })));
 import { folderName } from "./Workspace.js";
+import { onScreenOpened, onShowScreen } from "./screen-store.js";
+import { showCanvas } from "./canvas-open.js";
 // Threads load on their own, after the session: the title stands in for their tabs until then (budget, client-bundle.test.ts).
 const ThreadTabs = lazy(() => import("./threads.js").then((m) => ({ default: m.ThreadTabs })));
 
@@ -200,6 +203,13 @@ export function SessionView({
     }
   };
   const [tab, setTab] = useTab(sid);
+  // ⌘⇧N (Ctrl+Shift+N): this session in a window of its own (session-window.ts). Not from that window itself.
+  useEffect(() => {
+    if (soloWindow()) return;
+    const key = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === "KeyN" && (e.preventDefault(), openSessionWindow(sid, invite));
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [sid, invite]);
   /**
    * The panel opening by itself on what just happened (Arun, 2026-11-16: "let's add these", after T3 Code): Changes when a turn
    * ends having changed files, Pull request when the session's commit opens one. Only in a coding session, only while the panel is
@@ -332,6 +342,35 @@ export function SessionView({
       return isLocal() && !inCodeColumn && !st?.options.work && !!Object.values(st?.engines ?? {}).some((x) => x.cwd) && getMode() === "agents" && !!rootEl.current?.getClientRects().length;
     });
     return () => (window.removeEventListener("friday:open-file", on), off());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A crew artifact pressed in the chat opens in the side panel's Work (Work.tsx ArtifactCards; artifacts-client.ts showArtifact).
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ sid?: string; id?: string }>).detail;
+      if (!d || d.sid !== stateRef.current?.id) return;
+      // A coding session's own artifact (spec 18) opens in the Canvas: it has no Work shelf.
+      if (!stateRef.current?.options.team && d.id) return showCanvas(d.sid!, { kind: "artifact", id: d.id });
+      setTab("tree");
+      setBench(true);
+      setHistory(false);
+    };
+    window.addEventListener("friday:open-artifact", on);
+    return () => window.removeEventListener("friday:open-artifact", on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // What an agent showed (gen-ui-visual.tsx), opened full size: the side panel's Canvas; a live page it serves, the Browser.
+  useEffect(() => {
+    const on = (to: Tab) => (e: Event) => {
+      if ((e as CustomEvent<{ sid?: string }>).detail?.sid !== stateRef.current?.id) return;
+      setTab(to);
+      setPicking(false);
+      setBench(true);
+      setHistory(false);
+    };
+    const canvas = on("canvas");
+    const preview = on("preview");
+    addEventListener("friday:open-canvas", canvas);
+    addEventListener("friday:open-preview", preview);
+    return () => (removeEventListener("friday:open-canvas", canvas), removeEventListener("friday:open-preview", preview));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // A room's side thread opens as the side panel's Thread tab (Teammates.tsx openThread, open-source edition).
   useEffect(() => {
@@ -483,9 +522,11 @@ export function SessionView({
 
   // The repos this chat works in, as a string so the effect only runs when they change.
   const repos = JSON.stringify(reposOf(s.state));
+  // And whether one of its agents runs in a Docker sandbox, for the sidebar's mark.
+  const sandboxed = Object.values(s.state?.engines ?? {}).some((e) => !!e?.sandbox);
   useEffect(() => {
-    if (title && role) onSeen({ sid, invite, title, role, openedAt: Date.now(), repos: JSON.parse(repos) as RepoUse[] });
-  }, [title, role, repos]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (title && role) onSeen({ sid, invite, title, role, openedAt: Date.now(), repos: JSON.parse(repos) as RepoUse[], sandbox: sandboxed });
+  }, [title, role, repos, sandboxed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const invites = s.invites;
   useEffect(() => {
@@ -834,6 +875,18 @@ export function SessionView({
       }),
     [sid, onOpen],
   );
+  // A crew mate's screen (MateScreen.tsx): opened beside its chat when it starts browsing while you're in that chat, and wherever it
+  // is asked to show (a sign-in card's Open the sign-in). Anywhere else it starts quietly: its "On screen" dot says so.
+  useEffect(() => {
+    const show = () => (setTab("screen"), setBench(true), setHistory(false));
+    const offOpen = onScreenOpened((s2, lane) => s2 === sid && focused === lane && show());
+    const offShow = onShowScreen((s2, lane) => {
+      if (s2 !== sid) return;
+      if (focused !== ALL && focused !== lane) focusAgent(sid, lane);
+      show();
+    });
+    return () => (offOpen(), offShow());
+  }, [sid, focused]); // eslint-disable-line react-hooks/exhaustive-deps
   // A Work session made before Work went (WorkMode.tsx) is marked as one, so it stays out of Code's list.
   const isWork = s.state ? !!s.state.options.work : null;
   useEffect(() => {
@@ -946,6 +999,7 @@ export function SessionView({
     },
     seenSeq: s.seenSeq,
     presence: s.presence,
+    live: s.live,
     plan,
     solo,
     soloSure: !!sessionPlan && !sessionPlan.team,
@@ -1768,6 +1822,12 @@ function TopBar({
         {/* The team's tasks are at the top of the side panel's Tasks tab now, with their controls (TaskBoard.tsx; Arun, 2026-11-18:
             "move this somewhere else and add more control over this as well"); the tab carries their count. */}
         {isLocal() && !state.options.team && !state.options.work && <Suspense fallback={null}><ThreadCardToggle state={state} /></Suspense>}
+        {/* A session's own window (session-window.ts): the way back to the main one. */}
+        {soloWindow() && (
+          <button type="button" className="panel-tab solo-back" title="Bring the main window forward" onClick={focusMainWindow}>
+            Main window
+          </button>
+        )}
         {/* The local edition's in its place: this session's settings, and the line about Friday Team (SessionMenu). */}
         {isLocal() && gear && (
           <SessionMenu button={!!state.options.work} settings={owner ? <SettingsBody solo invite={invite} state={state} send={send} meter={{ on: meterOn, set: (v) => (setMeterOn(v), localStorage.setItem("mpa.meter", v ? "1" : "0")) }} /> : undefined}>

@@ -259,7 +259,8 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
       const secret = touchesSecret(...ap.items);
       const always = alwaysOffer(state, me, lane);
       out.push({
-        need: { ...base(a, "approval", who, a.text), ...(ap.items.length > 1 ? { detail: ap.items.join("\n") } : {}), choices, free: true, command, ...(rule ? { suggestion: rule } : {}), ...(always ? { always } : {}) },
+        // A crew mate's go-ahead for one thing (guardrails.ts; a click in Chrome, chrome-link.ts) says what that thing is, as its card in the session does.
+        need: { ...base(a, "approval", who, a.text), ...(ap.items.length > 1 || (ap.guard && ap.items[0]) ? { detail: ap.items.join("\n") } : {}), choices, free: true, command, ...(rule ? { suggestion: rule } : {}), ...(always ? { always } : {}) },
         act: { do: "approve", sid: state.id, lane, id: ap.id },
         context,
         ...tool,

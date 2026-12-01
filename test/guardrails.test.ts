@@ -111,11 +111,14 @@ test("a tool from a connector is read by what it does", () => {
   assert.equal(tag("mcp__friday__send_message"), "run", "agents messaging each other");
 });
 
-test("guarded Auto routes Claude Code's shell through Friday's go-ahead list; Full access doesn't; who is guarded", async () => {
+test("a guarded full mode routes Claude Code's shell through Friday's go-ahead list; Full access doesn't; who is guarded", async () => {
   const { autoGuarded } = await import("../src/runner/runner.js");
-  assert.equal(autoGuarded({}), true, "a coding session's Auto");
+  // No Auto any more (Arun, 2026-11-30: "get rid of auto mode and only have full access"): a person's full mode is Full access,
+  // said or not, so a lane saved in Auto comes back in Full access.
+  assert.equal(autoGuarded({}), false, "a coding session's full mode is Full access");
   assert.equal(autoGuarded({ fullAccess: true }), false, "Full access");
   assert.equal(autoGuarded({ keepAs: "rex", fullAccess: true }), true, "a teammate always");
+  assert.equal(autoGuarded({ guard: true }), true, "a Captain's own agent, acting on its own");
   const { claude } = await import("../src/runner/adapters.js");
   const base = { prompt: "x", resumeId: null, mode: "full" as const, system: "", ask: true };
   const allowed = (args: string[]) => args.flatMap((a, i) => (args[i - 1] === "--allowedTools" ? [a] : []));
@@ -208,9 +211,9 @@ test("what only looks like a wrapped command still runs", () => {
     assert.equal(kind(c), "run", c);
 });
 
-test("a crew mate doesn't run Aider, Crush or Amp in Auto, which the go-ahead list can't hold; Plan runs, and the person's own lane isn't refused (Arun's OK, 2026-11-28)", async () => {
+test("a crew mate doesn't run Aider, Crush or Amp in its full mode, which the go-ahead list can't hold; Plan runs, and the person's own lane isn't refused (Arun's OK, 2026-11-28)", async () => {
   const { crewAutoRefusal } = await import("../src/runner/runner.js");
-  assert.match(crewAutoRefusal({ keepAs: "rex" }, "aider", "full", "Aider") ?? "", /can't run Aider in Auto\. Switch this lane to Plan/);
+  assert.match(crewAutoRefusal({ keepAs: "rex" }, "aider", "full", "Aider") ?? "", /can't run Aider in it\. Switch this lane to Plan/);
   assert.match(crewAutoRefusal({ keepAs: "rex" }, "amp", "full", "Amp") ?? "", /Give this crew mate another coding tool/);
   assert.equal(crewAutoRefusal({ keepAs: "rex" }, "crush", "plan", "Crush"), null, "Plan runs");
   assert.equal(crewAutoRefusal({}, "aider", "full", "Aider"), null, "the person's own lane");

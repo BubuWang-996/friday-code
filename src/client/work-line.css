@@ -1,5 +1,5 @@
 /* A crew mate at work, said after its name (work-line.tsx): "Kit · Searching the code", no bubble. */
-.wl { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 20px; }
+.wl-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 20px; }
 .wl-sep { color: var(--ink-4); }
 .wl-slot { display: grid; min-width: 0; }
 .wl-phrase { grid-area: 1 / 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; --shine-base: color-mix(in srgb, var(--ink) 42%, transparent); --shine-ink: var(--ink); animation: wl-rise 180ms var(--ease-out) backwards; }

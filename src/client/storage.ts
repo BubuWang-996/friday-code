@@ -26,6 +26,8 @@ export interface RecentSession {
   settledAt?: number;
   /** Pinned (sidebar only): kept in Pinned at the top, in the order pinned, and never settled by age (Herdr's pins, 2026-11-01). */
   pinnedAt?: number;
+  /** One of its agents runs in a Docker sandbox, as last seen: the sidebar marks it (Arun, 2026-12-01: "what coding sessions are running on a docker sandbox"). */
+  sandbox?: boolean;
 }
 
 /** One repo a chat is working in: its name, the branch an agent is on, and whether one is connected now. */

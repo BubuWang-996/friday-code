@@ -1,6 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useId, useState, type ReactNode } from "react";
 import type { ToolCallStatus } from "@/components/affect/tool-call-card";
 import { stepKind } from "../run-strip.js";
+import { editCounts, testCounts } from "../rich-steps.js";
 import { tickEvery } from "./presence.js";
 import { doingVerb, stepsSummary } from "../step-summary.js";
 import { Shine } from "./shine.js";
@@ -18,6 +19,24 @@ const toolsKit = import("@/components/affect/tool-call-card");
 const thinkKit = import("@/components/affect/thinking-loader");
 const ToolCallGroup = lazy(() => toolsKit.then((m) => ({ default: m.ToolCallGroup })));
 const ToolCallCard = lazy(() => toolsKit.then((m) => ({ default: m.ToolCallCard })));
+// Each call drawn as what it is in its card (RichSteps.tsx StepBody; spec 18 phase 2), loaded with the first card opened.
+const StepBody = lazy(() => import("./RichSteps.js").then((m) => ({ default: m.StepBody })));
+/** The kinds a card draws as themselves: a command, a test run, an edit, a search. */
+const RICH = new Set(["run", "test", "edit", "search"]);
+/** What a call's card says beside its summary: an edit's lines in and out, a test run's counts. */
+function stepSays(s: Step): string {
+  if (!s.call || s.state === "running" || s.state === "waiting") return "";
+  const kind = stepKind(s);
+  if (kind === "edit") {
+    const c = editCounts(s.call.args);
+    return c && (c.added || c.removed) ? [c.added ? `+${c.added}` : "", c.removed ? `−${c.removed}` : ""].filter(Boolean).join(" ") : "";
+  }
+  if (kind === "test") {
+    const t = testCounts(s.call.output);
+    return t ? (t.failed ? `${t.failed} failed · ${t.passed} passed` : `${t.passed} passed`) : "";
+  }
+  return "";
+}
 const ThinkingLoader = lazy(() => thinkKit.then((m) => ({ default: m.ThinkingLoader })));
 // The kit's Thinking State (affectUI Pro, rebuilt; components/affect-pro): the working line's head, its pixel mark, the step under
 // way shining and its clock (kit experiment, 2026-11-28).
@@ -256,13 +275,22 @@ export function RunLine({ blocks, live, since, took, waiting = false, writing = 
                 <ToolCallCard
                   key={x.id}
                   name={(x.call?.name ?? x.verb).toLowerCase()}
-                  summary={`${x.target ? `${x.verb} ${clip(x.target, 80)}` : x.verb}${x.state === "waiting" ? " · didn't run" : ""}`}
+                  summary={`${x.target ? `${x.verb} ${clip(x.target, 80)}` : x.verb}${x.state === "waiting" ? " · didn't run" : ""}${((t) => (t ? ` · ${t}` : ""))(stepSays(x))}`}
                   icon={<GroupIcon k={groupOf(x).key} />}
                   status={status}
                   {...(x.call ? { args: x.call.args, startedAt: x.call.startedAt } : {})}
                   {...(x.call?.output ? { result: x.call.output.length > 6000 ? `${x.call.output.slice(0, 6000)}\n…` : x.call.output } : {})}
                   {...(x.call?.ms !== undefined ? { duration: x.call.ms } : {})}
                   {...(status === "error" ? { error: lastLine(x.call?.output ?? ""), defaultOpen: true } : {})}
+                  {...(x.call && status !== "running" && RICH.has(stepKind(x)) && (stepKind(x) !== "edit" || editCounts(x.call.args))
+                    ? {
+                        body: (
+                          <Suspense fallback={null}>
+                            <StepBody s={x} />
+                          </Suspense>
+                        ),
+                      }
+                    : {})}
                 />
               );
             }),

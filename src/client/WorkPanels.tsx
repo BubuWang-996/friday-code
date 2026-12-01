@@ -177,7 +177,7 @@ export const subDir = (p: string, top: string) => {
 };
 
 /** A CSV as rows of cells: quoted cells, doubled quotes and line breaks inside quotes as a spreadsheet writes them. */
-function csvRows(text: string): string[][] {
+export function csvRows(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -214,8 +214,8 @@ export const titleOf = (text: string | null, file: string) => {
 };
 
 /** What a document's links and pictures need to know: kept in a context, so the renderer's parts never change and never remount. */
-type DocLinks = { files: WorkFile[]; root: number; open: (f: WorkFile) => void; picture: (path: string) => string };
-const DocCtx = createContext<DocLinks>({ files: [], root: 0, open: () => {}, picture: (p) => p });
+export type DocLinks = { files: WorkFile[]; root: number; open: (f: WorkFile) => void; picture: (path: string) => string };
+export const DocCtx = createContext<DocLinks>({ files: [], root: 0, open: () => {}, picture: (p) => p });
 
 /** A heading's place in a document, for its table of contents: "## Second heading" is #second-heading (w2 #8). */
 export const slugOf = (s: string) =>
@@ -339,7 +339,7 @@ function DocImage({ src, alt }: { src?: string | Blob; alt?: string }) {
  * took each for a new kind of element and remounted every link and picture in the open document, which flickered, reloaded its
  * pictures and lost the reader's selection (Arun, 2026-10-28: "iron everything and ensure we are good… focusing on UI and UX").
  */
-const DOC_PARTS = { a: DocLink, img: DocImage, h1: docHeading("h1"), h2: docHeading("h2"), h3: docHeading("h3"), h4: docHeading("h4") };
+export const DOC_PARTS = { a: DocLink, img: DocImage, h1: docHeading("h1"), h2: docHeading("h2"), h3: docHeading("h3"), h4: docHeading("h4") };
 
 export function DocView({ sid, invite, roots, file, files, onOpen, onBack, back = "All documents" }: { sid: string; invite: string; roots: string[]; file: WorkFile; files: WorkFile[]; onOpen: (f: WorkFile) => void; onBack: () => void; back?: string }) {
   const as = readAs(file.path);
@@ -484,7 +484,7 @@ export function numericColumn(vals: string[]): boolean {
   return set.length > 0 && set.every((v) => /^[-+−]?[$€£¥]?\d[\d,  ]*(\.\d+)?\s?(%|[kKmMbB])?$/.test(v));
 }
 
-const Sheet = memo(function Sheet({ title, rows, onPath, has }: { title: string; rows: string[][]; onPath: (to: string) => void; has: (to: string) => boolean }) {
+export const Sheet = memo(function Sheet({ title, rows, onPath, has }: { title: string; rows: string[][]; onPath: (to: string) => void; has: (to: string) => boolean }) {
   const [find, setFind] = useState("");
   const head = rows[0] ?? [];
   const body = useMemo(() => rows.slice(1), [rows]);
@@ -601,9 +601,10 @@ const PAGE_CDNS = "https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https:/
  * read off its own pictures and send anywhere (Arun, 2026-10-28: "iron everything and ensure we are good… any logic errors").
  * No popups, and in the desktop app no leaving for another address (desktop.ts).
  */
-export function PageFrame({ html, sid, invite, file }: { html: string; sid: string; invite: string; file: Pick<WorkFile, "root" | "path"> }) {
-  const dir = useMemo(() => frameScope(file.path, html), [file.path, html]);
-  const needs = useMemo(() => [...html.matchAll(PAGE_REFS)].some((m) => inFolderRef(m[3]!)), [html]);
+export function PageFrame({ html, sid, invite, file, noFolder, className, script }: { html: string; sid: string; invite: string; file: Pick<WorkFile, "root" | "path">; /** A crew artifact (artifacts.ts): no folder beside it to read pictures from. */ noFolder?: boolean; className?: string; /** A script of Friday's run first in the page (page-pick.ts: what is under a part the person marks). */ script?: string }) {
+  // A page linking a stylesheet from the folder reads it from the whole folder: its fonts and pictures may sit anywhere there.
+  const dir = useMemo(() => ([...html.matchAll(PAGE_REFS)].some((m) => m[1]!.toLowerCase() === "href" && /\.css(?:[?#]|$)/i.test(m[3]!) && inFolderRef(m[3]!)) ? "" : frameScope(file.path, html)), [file.path, html]);
+  const needs = useMemo(() => !noFolder && [...html.matchAll(PAGE_REFS)].some((m) => inFolderRef(m[3]!)), [html, noFolder]);
   const [pass, setPass] = useState<{ dir: string; token: string } | null>(null);
   useEffect(() => {
     if (!needs) return;
@@ -622,16 +623,16 @@ export function PageFrame({ html, sid, invite, file }: { html: string; sid: stri
     const here = (to: string) => (!inFolderRef(to) ? to : token ? `${q(sid)}/framed?t=${encodeURIComponent(token)}&path=${encodeURIComponent(pageRef(file.path, to))}` : "about:blank");
     const linked = html.replace(PAGE_REFS, (_, at: string, qt: string, to: string) => `${at}=${qt}${here(to)}${qt}`);
     const own = location.origin;
-    const rules = `default-src 'none'; script-src 'unsafe-inline' ${PAGE_CDNS}; style-src 'unsafe-inline' ${PAGE_CDNS} https://fonts.googleapis.com; font-src https://fonts.gstatic.com ${PAGE_CDNS} data:; img-src ${own} data: blob:; media-src ${own} data: blob:; connect-src 'none'; form-action 'none'`;
+    const rules = `default-src 'none'; script-src 'unsafe-inline' ${PAGE_CDNS}; style-src 'unsafe-inline' ${own} ${PAGE_CDNS} https://fonts.googleapis.com; font-src ${own} https://fonts.gstatic.com ${PAGE_CDNS} data:; img-src ${own} data: blob:; media-src ${own} data: blob:; connect-src 'none'; form-action 'none'`;
     const meta = `<meta http-equiv="Content-Security-Policy" content="${rules}">`;
     // First in the page, so nothing in it runs before the rules do; after a doctype, so it keeps its own layout mode.
     const doctype = /^\s*<!doctype[^>]*>/i.exec(linked)?.[0] ?? "";
-    return doctype + meta + linked.slice(doctype.length);
-  }, [html, sid, token, file.path]);
+    return doctype + meta + (script ? `<script>${script}</script>` : "") + linked.slice(doctype.length);
+  }, [html, sid, token, file.path, script]);
   if (token === null) return <div className="work-page-frame work-page-wait" aria-busy="true" />;
   // Drawn by Friday's frame page (page-csp.ts), handed the page in its name: it carries the same rules as a header, where a srcdoc
   // frame would take the app's own and run none of the page's scripts. A new page is a new frame.
-  return <iframe key={doc} className="work-page-frame" name={doc} src="/api/frame" sandbox="allow-scripts" referrerPolicy="no-referrer" title={name(file.path)} />;
+  return <iframe key={doc} className={className ?? "work-page-frame"} name={doc} src="/api/frame" sandbox="allow-scripts" referrerPolicy="no-referrer" title={name(file.path)} {...(className === "art-thumb-frame" ? { tabIndex: -1 } : {})} />;
 }
 
 /**

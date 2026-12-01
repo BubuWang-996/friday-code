@@ -10,7 +10,7 @@ import { createApp } from "../src/app.js";
 import { localKV } from "../src/local/kv.js";
 import { NO_MODELS } from "../src/local/no-models.js";
 import { verifyInvite } from "../src/auth.js";
-import { FRAME_TTL_MS, frameDir, inFrame, signFrame, verifyFrame } from "../src/work-frame.js";
+import { cssThroughPass, FRAME_TTL_MS, frameDir, inFrame, signFrame, verifyFrame } from "../src/work-frame.js";
 import { fromTop, frameScope, galleryOf, matchFile, resolveFrom, safeDecode, sentIn, sheetRows, sourcesIn, workPoller, workRightNow, learnTitles, chipTitle, chipLabel, titlesChanged, titlesNow, wordCount, headingOf, type Listed } from "../src/client/work-outputs.js";
 import type { WorkFile } from "../src/client/WorkPanels.js";
 
@@ -140,8 +140,18 @@ test("a page's pass is for the one folder it needs, signed apart from invites, f
   assert.ok(inFrame("", "a.mp4"));
   assert.ok(!inFrame("out", "out/../secret.png"));
   assert.ok(!inFrame("out", "outer/a.png"));
-  assert.ok(!inFrame("out", "out/notes.md"), "pictures, video and sound only");
+  assert.ok(!inFrame("out", "out/notes.md"), "pictures, video, sound, stylesheets and fonts only");
+  assert.ok(!inFrame("out", "out/app.js"), "never a script");
+  assert.ok(inFrame("", "src/styles/app.css") && inFrame("", "fonts/Inter.woff2"), "a mockup's own stylesheet and fonts (spec 18)");
   assert.ok(!inFrame("", "/etc/a.png"));
+  // A stylesheet's references point back through the pass, relative to the stylesheet; the web and data: stay as written.
+  const css = cssThroughPass(`@import "base.css"; .a{background:url(../img/logo.png)} @font-face{src:url('/fonts/I.woff2?v=2')} .b{background:url(data:x)} .c{background:url(https://cdn.x/y.png)} .d{background:url(../../../etc/x.png)}`, "src/styles/app.css", (p) => `F[${p}]`);
+  assert.match(css, /@import "F\[src\/styles\/base\.css\]"/);
+  assert.match(css, /url\(F\[src\/img\/logo\.png\]\)/);
+  assert.match(css, /url\('F\[fonts\/I\.woff2\]'\)/);
+  assert.match(css, /url\(data:x\)/);
+  assert.match(css, /url\(https:\/\/cdn\.x\/y\.png\)/);
+  assert.match(css, /url\(\.\.\/\.\.\/\.\.\/etc\/x\.png\)/, "never out of the folder");
 });
 
 test("on this computer, a page's pictures are served by its pass, without the invite, and the pass reads nothing else", async (t) => {

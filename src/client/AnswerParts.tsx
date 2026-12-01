@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import remarkMath from "remark-math";
 import type { Pluggable } from "unified";
 import { defaultRehypePlugins, defaultRemarkPlugins, parseMarkdownIntoBlocks, useIsCodeFenceIncomplete, type Components } from "streamdown";
@@ -210,8 +210,22 @@ function MediaChip({ text, path, quiet, after }: { text: string; path: string; /
 
 type CodeProps = { node?: unknown; className?: string; children?: ReactNode; "data-block"?: string; /** A link to a file, by its words (rehypeFileChips). */ "data-file-link"?: string; /** A picture's path in the words (rehypePicturePaths). */ "data-picture"?: string; "data-after"?: string };
 
+/**
+ * The fence an answer is still writing, as the streamed text has it (its code so far), or null: the renderer only knows a fence is
+ * open when it animates, which the chat's streaming doesn't ask of it, so a page being written was drawn whole on every word.
+ */
+export const OpenFence = createContext<string | null>(null);
+/** The code of the last fence in `text`, if it isn't closed yet. */
+export function openFenceOf(text: string): string | null {
+  const fences = [...text.matchAll(/^ {0,3}(`{3,}|~{3,})[^\n]*$/gm)];
+  if (fences.length % 2 === 0) return null;
+  const last = fences.at(-1)!;
+  return text.slice(last.index! + last[0].length).replace(/^\n/, "");
+}
+
 function Code({ node: _node, className, children, ...rest }: CodeProps) {
-  const incomplete = useIsCodeFenceIncomplete();
+  const open = useContext(OpenFence);
+  const said = useIsCodeFenceIncomplete();
   const inColumn = useContext(IdeChatContext) !== null;
   // The renderer marks a fenced block's code with data-block; without it this is code inside a sentence.
   if (!("data-block" in rest)) {
@@ -234,6 +248,7 @@ function Code({ node: _node, className, children, ...rest }: CodeProps) {
   }
   const language = className?.match(/language-(\S+)/)?.[1] ?? "";
   const code = textOf(children);
+  const incomplete = said || (open !== null && open.trim() === code.trim());
   if (MEDIA.test(code.trim()) && !/\s/.test(code.trim())) return <MediaChip text={code.trim()} path={code.trim()} />;
   // The agent's self-review, the commit a bisect found, a refactor's plan and its closing line: cards, once the block is whole.
   const card = CARD_FENCES[language];

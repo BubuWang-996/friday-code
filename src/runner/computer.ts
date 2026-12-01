@@ -99,7 +99,8 @@ export interface ScreenDriver {
   acting?(on: boolean): void;
   status(): Promise<Record<string, unknown>>;
   allow(): Promise<Record<string, unknown>>;
-  onStop(fn: (key: string) => void): void;
+  /** Returns what takes it off again (a runner that goes leaves none behind). An older driver may return nothing. */
+  onStop(fn: (key: string) => void): (() => void) | void;
 }
 let driver: ScreenDriver | null = null;
 export function setScreenDriver(d: ScreenDriver | null): void {
@@ -149,13 +150,16 @@ function sayActing(on: boolean): void {
 export const canShowBar = () => hasDesktop() || !!fake();
 
 /** Stops asked for from the desktop app's bar, by lane. */
-export function onStopAsked(fn: (lane: string) => void): void {
-  if (driver) return driver.onStop(fn);
-  if (!viaDesktop()) return;
-  process.on("message", (m: unknown) => {
+/** Told when the bar on the screen is pressed; what it returns takes the listener off again. */
+export function onStopAsked(fn: (lane: string) => void): () => void {
+  if (driver) return driver.onStop(fn) ?? (() => {});
+  if (!viaDesktop()) return () => {};
+  const on = (m: unknown) => {
     const d = m as { kind?: string; lane?: unknown } | null;
     if (d?.kind === "screen.stop" && typeof d.lane === "string") fn(d.lane);
-  });
+  };
+  process.on("message", on);
+  return () => void process.off("message", on);
 }
 
 /**

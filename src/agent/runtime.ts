@@ -215,7 +215,7 @@ export class AgentRuntime {
    * is told with each run besides Friday's own prompt (who it is, its role, its memory), and tools of its own; null for any other
    * lane. Asked once a run, so a changed role or model applies from its next. Set by the app.
    */
-  laneOwn: ((sid: string, lane: string) => Promise<{ model: string; note: string; tools?: AgentTool[] } | null>) | null = null;
+  laneOwn: ((sid: string, lane: string) => Promise<{ model: string; note: string; tools?: AgentTool[]; /** A crew mate's apps (mate-apps.ts): whether it may call one of the connections' tools. */ allowTool?: (name: string) => boolean } | null>) | null = null;
 
   constructor(
     private store: SessionStore,
@@ -655,7 +655,7 @@ export class AgentRuntime {
     let overflowed = false;
     // A lane on a model of its own rather than the session's, read once a run: undefined until it is asked, and never in an
     // edition with nothing to ask.
-    let laneRun: { model: string; note: string; tools?: AgentTool[] } | null | undefined;
+    let laneRun: { model: string; note: string; tools?: AgentTool[]; allowTool?: (name: string) => boolean } | null | undefined;
     for (let step = 0; step < this.maxSteps; step++) {
       if (slot.stopped) return;
       // New controller *before* reading the epoch: a preemption after this
@@ -709,7 +709,9 @@ export class AgentRuntime {
       const agent = laneDef ? laneDef.agent : state.options.agent;
       // A lane on its own model may bring tools of its own besides, unless Friday's own has one by that name.
       const base = await this.toolsFor(state, agent, lane);
-      const offered = laneRun?.tools?.length ? [...base, ...laneRun.tools.filter((t) => !base.some((b) => b.name === t.name))] : base;
+      const given = laneRun?.tools?.length ? [...base, ...laneRun.tools.filter((t) => !base.some((b) => b.name === t.name))] : base;
+      // A crew mate given its apps one by one: of the connections' tools, only those within each app's level (mate-apps.ts).
+      const offered = laneRun?.allowTool ? given.filter((t) => !t.name.startsWith("mcp__") || laneRun!.allowTool!(t.name)) : given;
       const tools = planGate ? offered.filter((t) => PLAN_TOOLS.has(t.name)) : offered;
       // Same rule as the tool list: a connected machine, or a folder somebody
       // uploaded. The two had drifted apart, which offered the repo tools and

@@ -34,6 +34,10 @@ interface Compare {
 
 const LETTER: Record<StatusEntry["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R" };
 
+/** The last repository a Commit asked the Git view for (Activity.tsx DiffCard), for a panel drawn just after it was asked. */
+let commitIn: { dir: string; at: number } | null = null;
+if (typeof addEventListener === "function") addEventListener("friday:commit-in", (e) => void (commitIn = { dir: (e as CustomEvent<{ dir?: string }>).detail?.dir ?? "", at: Date.now() }));
+
 export function GitPanel({ state, sid, invite, send, me, lane }: { state: SessionState; sid: string; invite: string; send: Send; me: Member; lane?: string }) {
   const laneId = lane ?? MAIN_LANE;
   const engine = state.engines[laneId] ?? state.engines[MAIN_LANE];
@@ -55,9 +59,19 @@ export function GitPanel({ state, sid, invite, send, me, lane }: { state: Sessio
   const [shipping, setShipping] = useState(false);
   // The folders the agent also works in (multi-repo): the latest change set names them; the panel reads and acts in the one picked.
   const others = [...new Set((state.diffs[laneId]?.files ?? []).map((f) => f.repo).filter((r): r is string => !!r))];
-  const [dir, setDir] = useState("");
+  // Asked for by a repository's Commit just before this panel was first drawn (the Git view is drawn when first shown).
+  const [dir, setDir] = useState(() => (commitIn && Date.now() - commitIn.at < 5_000 && others.includes(commitIn.dir) ? commitIn.dir : ""));
   useEffect(() => {
     if (dir && !others.includes(dir)) setDir("");
+  }, [others.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A repository's Commit in the agents' changes (Activity.tsx DiffCard): this panel, on that repository ("" is its own folder).
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ dir?: string }>).detail?.dir ?? "";
+      setDir(d && others.includes(d) ? d : "");
+    };
+    addEventListener("friday:commit-in", on);
+    return () => removeEventListener("friday:commit-in", on);
   }, [others.join("|")]); // eslint-disable-line react-hooks/exhaustive-deps
   const [ask, confirmUI] = useConfirm();
   const alive = useRef(true);

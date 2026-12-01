@@ -1,4 +1,7 @@
 import "./awake.js";
+import { soloWindow } from "./session-window.js";
+/** A session's own window (session-window.ts): the session alone, no sidebar. Read once: the address doesn't change it after. */
+const SOLO = soloWindow();
 import { setNeedSids } from "./need-sids.js";
 import { MANAGER_STARTED } from "./manager-events.js";
 import { leaving, leavingByHistory } from "./leave-guard.js";
@@ -131,6 +134,7 @@ import { WaitingOnYou, askToNotify, useAttention } from "./Attention.js";
 const DailyBriefHost = lazy(() => import("./DailyBrief.js").then((m) => ({ default: m.DailyBriefHost })));
 import { clearUnread, markUnread, useUnread, workingChanges } from "./unread.js";
 import { DoneToasts } from "./DoneToasts.js";
+import { ScreenHostGate, screensOn } from "./screen-store.js";
 import { NEW_THREAD, ThreadsCtx } from "./threads-data.js";
 
 /**
@@ -1455,6 +1459,17 @@ export function App() {
     let keep = route.kind === "automations";
     if (!keep) setWorkflowOpen(null);
   }, [route.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A crew workflow's card in a chat (workflow-embed.tsx), opened: its builder, over Automations.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (!id) return;
+      navigate({ kind: "automations" });
+      setWorkflowOpen(id);
+    };
+    addEventListener("friday:open-workflow", open);
+    return () => removeEventListener("friday:open-workflow", open);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useWorkflowNotices();
   // Which sessions are which, read from the server here whatever shows: with the sidebar folded nothing else asked (2026-10-28).
   useWorkSessions(identity);
@@ -1852,7 +1867,7 @@ export function App() {
       </div>
     );
   return (
-    <div className={`shell ${panelOpen && !inCode ? "with-panel" : ""}${inCode ? " in-code" : ""}`}>
+    <div className={`shell ${panelOpen && !inCode && !SOLO ? "with-panel" : ""}${inCode ? " in-code" : ""}${SOLO ? " solo" : ""}`}>
       {/* The first thing the keyboard reaches: straight to the page, past the rail and the list. */}
       <a className="skip-link" href="#main">Skip to the page</a>
       {/* Where a session puts its header in the desktop app: the band along the top of the window, which has the room. Fixed, so it takes no place in the grid. */}
@@ -1874,9 +1889,11 @@ export function App() {
         {identity.id && <PrWatch identity={identity} onOpen={() => navigate({ kind: "review" })} />}
         {/* An agent finished somewhere you weren't looking: a soft sound and a toast that opens it (Herdr's, 2026-11-01). */}
         {identity.id && <DoneToasts activeSid={activeSid} />}
+        {/* Crew mates' screens, kept for as long as the window is open whichever page shows (MateScreen.tsx): desktop only. */}
+        {identity.id && screensOn() && <ScreenHostGate />}
         {/* Every agent blocked on you, across sessions, as toasts that stay until answered or closed. */}
         {/* Connecting the computer a browser is on: one dialog, opened from any "Connect this computer". */}
-        {!inCode && <Sidebar
+        {!inCode && !SOLO && <Sidebar
           identity={identity}
           email={email}
           workspace={workspace}

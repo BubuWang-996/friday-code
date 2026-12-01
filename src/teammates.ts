@@ -1,4 +1,5 @@
 import type { SelfRun } from "./team-selfrun.js";
+import type { MateApps } from "./mate-apps.js";
 import type { Hold, MateBudget } from "./team-budget.js";
 import type { Proof } from "./team-proof.js";
 import { mkdir } from "node:fs/promises";
@@ -9,8 +10,11 @@ import type { GoAhead } from "./guardrails.js";
 import type { Redis } from "ioredis";
 import { isOwnModel, ownModelParts } from "./own-model-id.js";
 import { cleanCheckIn, MAX_CHECKINS, type CheckIn } from "./teammate-checkins.js";
+import { goalsNote, type Goal } from "./teammate-goals.js";
 import { EFFORT_LEVELS, ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, isEngineEffort, type EngineEffort, type EngineMode, type EngineTool } from "./types.js";
 import { cleanProject, type RoomProject } from "./room-project.js";
+import type { KnowledgeSource } from "./mate-knowledge.js";
+import { memoryRead } from "./mate-memory.js";
 
 /**
  * Teammates: persistent AI teammates on this computer (Arun, 2026-10-27: "i think my local build should be like open bot:
@@ -104,6 +108,15 @@ export interface Teammate {
   madeBy?: { lane: string; name: string };
   /** Its daily caps and its work and quiet hours (team-budget.ts): nothing is capped unless set. */
   budget?: MateBudget;
+  /** What the person gave it to read (mate-knowledge.ts): files and pages kept under Knowledge/ in its folder, folders read in place. */
+  knowledge?: KnowledgeSource[];
+  /**
+   * The apps (MCP servers) it may use, by connection id, each at Read, Draft or Act, with a scope note (mate-apps.ts; Arun,
+   * 2026-11-30). Absent: every app on the computer, as before apps were given one by one. A new mate starts with none.
+   */
+  apps?: MateApps;
+  /** What it works toward on its own, within its rules (teammate-goals.ts): up to MAX_GOALS. */
+  goals?: Goal[];
   created: number;
 }
 
@@ -260,7 +273,7 @@ export const backupOf = (t: Pick<Teammate, "tool" | "backup" | "backups" | "swit
 export { backupsOf, cleanBackups, fallbackFor, fallbacksOf, MAX_BACKUPS, type Fallback } from "./teammate-backups.js";
 import { backupsOf, fallbackFor, type Fallback } from "./teammate-backups.js";
 
-export { checkInDue, checkInText, cleanCheckIn, describeCheckIn, MAX_CHECKINS, missedSlot, NO_UPDATE, quietCheckIns, type CheckIn } from "./teammate-checkins.js";
+export { checkInDue, checkInText, cleanCheckIn, describeCheckIn, keepRunState, MAX_CHECKINS, missedSlot, NO_UPDATE, quietCheckIns, type CheckIn } from "./teammate-checkins.js";
 
 /**
  * A teammate put on its backup tool as its own runs out of usage (the open-source edition's and the hosted service's one rule): the
@@ -301,6 +314,13 @@ export const backupText = (from: EngineTool, to: EngineTool, brief: string) =>
 
 /** A teammate's memory, in its own folder: read into its note with every turn, editable by the person. */
 export const MEMORY_FILE = "MEMORY.md";
+
+/**
+ * When a crew mate makes a file for the person, in its standing note: only when asked for, or a deliverable they keep. Where the
+ * crew has artifacts (artifacts.ts, the open-source edition), the app puts ARTIFACT_NOTE in its place: what it makes is an artifact.
+ */
+export const FILES_RULE =
+  "Don't create documentation or Markdown files unless the person asked for that file, or it is a deliverable they will keep using (a document they asked you to write, a changelog the project keeps). When you do make one, name it by its path in backticks in a sentence and it shows under your message.";
 /** How much of it is read into the note: its first page or so. */
 export const MEMORY_MAX = 6000;
 
@@ -310,11 +330,8 @@ export const MEMORY_MAX = 6000;
  * was told). Coding tools append to the file with their own tools, so the end is the newest.
  */
 export function memoryText(m: string): string {
-  if (m.length <= MEMORY_MAX) return m;
-  const note = `[Friday] Your memory (${MEMORY_FILE}) is ${m.length.toLocaleString("en-US")} characters, over a page, so only its newest part is here. Tidy it: merge what repeats, drop what's stale, keep it under a page.\n\n`;
-  const tail = m.slice(-(MEMORY_MAX - note.length));
-  const cut = tail.indexOf("\n");
-  return note + (cut >= 0 && cut < 400 ? tail.slice(cut + 1) : tail);
+  // By section past a page (mate-memory.ts memoryRead), so the newest of each part is read; a file without headings as before.
+  return memoryRead(m, MEMORY_MAX, MEMORY_FILE);
 }
 
 /** A session runs up to twelve lanes beside its main one (SESSION_LANES): the team's size. */
@@ -419,6 +436,8 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     // Its own copy of a repo it shares with other teammates (a git worktree), so none of them edits over another (2026-10-28).
     ...(copy ? [`Other teammates work in ${copy.repo} too, so you have a copy of your own: ${copy.path}, on the branch ${copy.branch}. Work and commit there, on that branch, never in ${copy.repo} itself. Before a new task, bring it up to date with the branch the crew's goal is on (git merge it). The lead merges everyone's branches into one pull request.`] : []),
     "Finish what you are given: what the person sends you, what your teammates ask, and the check-ins the person set. When nothing is left, stop and say so in one line. Never start new work of your own accord.",
+    // A goal it owns (Arun, 2026-11-30: "truly enhance capabilities of these crew mates"): the one place it acts on its own.
+    ...((n) => (n ? [n] : []))(goalsNote(t.goals)),
     "Before you change files in a project another teammate may be in, claim them with Friday's claim_files, so you don't edit over each other.",
     // What reaches the room, as OpenBot's channels have it (Arun, 2026-10-27: "keep the room chat clean and clear"): the answer,
     // once; the coordination among teammates kept to the agent tools, where the room folds it to a line.
@@ -428,7 +447,7 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     "Write as you would in a chat with a colleague: plain sentences, usually under 80 words, no headings, a list only when the answer is a list.",
     // Answers in the chat, files only when asked for (Arun, 2026-11-18: "see the logic for the agents always writing docs", as
     // Claude Code, OpenBot and DuskBot keep it): every plan, report and finding used to go to a .md file nobody asked for.
-    "Your answer is your reply, in the chat: findings, plans, research and reviews go there, as short as they can be, never into a report, notes or summary file. Don't create documentation or Markdown files unless the person asked for that file, or it is a deliverable they will keep using (a document they asked you to write, a changelog the project keeps). When you do make one, name it by its path in backticks in a sentence and it shows under your message. Your scratch work stays out of the person's way; anything that will be stale within a week belongs in the conversation, not in a file or your memory.",
+    `Your answer is your reply, in the chat: findings, plans, research and reviews go there, as short as they can be, never into a report, notes or summary file. ${FILES_RULE} Your scratch work stays out of the person's way; anything that will be stale within a week belongs in the conversation, not in a file or your memory.`,
     // Friday's browser, which the person watches beside the chat (agent-mesh.ts BROWSER_TOOL; Arun, 2026-11-15: "make sure the agents
     // also have access to the browser too").
     "To look something up, read a page or check a site, use Friday's browser tool when you have it: the page opens beside your chat, where the person can watch. Never launch or install a browser of your own.",
@@ -441,6 +460,9 @@ export function teammateNote(t: Teammate, team: readonly Pick<Teammate, "name" |
     // Recurring work is a routine of its own, run here (Arun, 2026-11-23: Ivy, asked to track the downloads daily, made a Code
     // automation, which ran as a coding session apart from its chat).
     "When the person asks you to do something regularly (every day, each morning, weekly), make it one of your routines with Friday's manage_routine: it runs here, in your chat, and you report here. Not an automation, unless they ask for one.",
+    "When the person asks you to own a goal (a number to reach or keep under, or something to get done by a date), make it one of your goals with Friday's manage_goal: it is checked on a schedule, here in your chat.",
+    // A process across crew mates is a workflow, built where the person watches it land (Arun, 2026-11-30).
+    "When the person asks for a repeatable process across crew mates (who does what, in order, and when it starts), build it as a workflow with Friday's manage_workflow, one step at a time: they watch each step land on its canvas.",
     "Before anything leaves this computer (an email, a message, a post, a comment, a release, a deploy, a payment), show it with Friday's propose_send and wait for the person's answer. Never send it on your own.",
     "If the person writes while you are working, answer a question in one line, take in a correction, and carry on from where you are without starting over.",
     "When you hand work to a teammate, write the message so it stands on its own: the goal, what they need to know, what they may do, and what finished looks like. What a teammate reports is theirs: check it before you pass it on as yours, or say it is unverified. In a room, speak when you are addressed or have something useful to add.",

@@ -10,9 +10,9 @@ import { runOf, type SessionState } from "../session/projection.js";
  * the first step, so it goes in Auto rather than stopping to ask about each one. A folder another agent is already editing
  * takes only a reader. Anything that doesn't read clearly as one of these stays as it is: a confident guess is worse than none.
  *
- * Always on, with nothing to set: the mode pill shows where it is. A switch made here is for the host's own piece of work
- * only: the runner is told the mode picked by hand (`handMode`), anyone else's turn on the lane is held to it, and the lane
- * goes back to it once that run ends (revertTo). Only on the computer the agent runs on, the only place a mode can be changed.
+ * No longer switches anything (Arun, 2026-11-30: "do not auto switch modes too"): only the person changes a lane's mode. What is
+ * left in use is revertTo, which puts back the mode picked by hand on a lane an older Friday switched, and modeOf; the readers
+ * of a message's words stay for the tests and anything that only wants to describe a message.
  */
 
 export interface Reach {
@@ -21,7 +21,7 @@ export interface Reach {
   why: string;
 }
 
-export const REACH_NAME: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Auto" };
+export const REACH_NAME: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Full access" };
 
 // Asked not to change anything: the plainest signal there is, and it wins over everything else.
 const HANDS_OFF = /\b(don'?t|do not|without)\s+(chang|edit|touch|modify|writ|commit)|\bno (changes|edits)\b|\bread[- ]only\b|\bjust (tell|explain|show|look|describe)\b/;

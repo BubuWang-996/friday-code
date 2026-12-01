@@ -41,7 +41,24 @@ import type { CardPress } from "./types.js";
  * timeline: what happened, or what will, in order: a launch week, an incident, a deploy.
  */
 
-export type UiKind = "choices" | "table" | "chart" | "compare" | "form" | "sources" | "pictures" | "changes" | "run" | "select" | "goahead" | "stats" | "draft" | "slots" | "matrix" | "links" | "file" | "timeline";
+export type UiKind = "choices" | "table" | "chart" | "compare" | "form" | "sources" | "pictures" | "changes" | "run" | "select" | "goahead" | "stats" | "draft" | "slots" | "matrix" | "links" | "file" | "timeline" | "visual";
+/** What a shown file is, by its name: how the chat draws it (gen-ui.ts show). */
+export type VisualAs = "image" | "video" | "audio" | "pdf" | "doc" | "sheet" | "page" | "text" | "url";
+/**
+ * visual: a file or page an agent made, shown as it is (gen-ui.ts show; spec 18, Arun, 2026-11-30: "letting the coding tools them
+ * self display whatever they do on the chat"). A file by its absolute path (Friday resolves one relative to the agent's folder), or
+ * a page served on this computer.
+ */
+export interface VisualItem {
+  path?: string;
+  url?: string;
+  label: string;
+  note?: string;
+  /** What it is (Friday sets it from the name). */
+  as?: VisualAs;
+  /** Its size in bytes (Friday sets it). */
+  size?: number;
+}
 /** A tone a card may give a thing: never a colour of the agent's choosing. */
 export type Tone = "good" | "warn" | "bad" | "neutral";
 export interface StatTile {
@@ -206,11 +223,33 @@ export interface UiCard {
   marked?: number[];
   /** timeline: the events, in order. */
   events?: TimelineEvent[];
+  /** visual: the files or pages shown. */
+  shown?: VisualItem[];
+  /** visual: the items are options to pick from (takes on a design). */
+  pick?: boolean;
 }
 
-const KINDS: readonly UiKind[] = ["choices", "table", "chart", "compare", "form", "sources", "pictures", "changes", "run", "select", "goahead", "stats", "draft", "slots", "matrix", "links", "file", "timeline"];
-/** The kinds a person answers: their call may wait for it. */
+const KINDS: readonly UiKind[] = ["choices", "table", "chart", "compare", "form", "sources", "pictures", "changes", "run", "select", "goahead", "stats", "draft", "slots", "matrix", "links", "file", "timeline", "visual"];
+/** The kinds a person answers: their call may wait for it (a visual only when its items are to pick from: answered()). */
 export const ANSWERED: readonly UiKind[] = ["choices", "form", "pictures", "changes", "run", "select", "goahead", "draft", "slots", "matrix"];
+/** Whether a person answers this card: an answered kind, or takes to pick from. */
+export const answered = (card: Pick<UiCard, "kind" | "pick">): boolean => ANSWERED.includes(card.kind) || (card.kind === "visual" && card.pick === true);
+
+/** What a file is, by its name, as the chat draws it; undefined for what the chat can't show. */
+export function visualAs(file: string): VisualAs | undefined {
+  const ext = /\.([a-z0-9]+)$/i.exec(file)?.[1]?.toLowerCase() ?? "";
+  if (/^(png|jpe?g|gif|webp|avif|svg)$/.test(ext)) return "image";
+  if (/^(mp4|mov|webm|m4v)$/.test(ext)) return "video";
+  if (/^(mp3|wav|m4a|ogg)$/.test(ext)) return "audio";
+  if (ext === "pdf") return "pdf";
+  if (ext === "md" || ext === "markdown") return "doc";
+  if (ext === "csv") return "sheet";
+  if (ext === "html") return "page";
+  if (ext === "txt") return "text";
+  return undefined;
+}
+/** A page served on this computer, the only web address a visual shows (the agent's dev server). */
+export const localPage = (v: unknown): string => ((u) => (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{2,5})?(\/[^\s]*)?$/i.test(u) ? u : ""))(typeof v === "string" ? v.trim().slice(0, 500) : "");
 const TONES: readonly Tone[] = ["good", "warn", "bad", "neutral"];
 const tone = (v: unknown): Tone | undefined => TONES.find((t) => t === v);
 const num = (v: unknown, lo = 0, hi = 1e9): number | undefined => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : undefined);
@@ -458,6 +497,25 @@ export function cleanCard(args: Record<string, unknown>): { card: UiCard } | { e
     const start = num(args.start, 1, 1e7);
     const marked = list(args.marked, 60).map((n) => num(n, 1, 1e7)).filter((n): n is number => n !== undefined);
     return { card: { ...card, body, ...(path ? { path } : {}), ...(language ? { language } : {}), ...(start ? { start } : {}), ...(marked.length ? { marked } : {}) } };
+  }
+  if (kind === "visual") {
+    const items = list(args.items, 6).flatMap((x): VisualItem[] => {
+      if (!x || typeof x !== "object") return [];
+      const o = x as Record<string, unknown>;
+      const url = localPage(o.url);
+      const at = url ? "" : filePath(o.path);
+      const as = url ? "url" : at ? visualAs(at) : undefined;
+      if (!as) return [];
+      const label = text(o.label ?? o.title, 60) || (url ? url.replace(/^https?:\/\//, "") : at.split(/[\\/]/).pop()!);
+      const note = text(o.note, 160);
+      const size = num(o.size, 0, 1e12);
+      return [{ ...(url ? { url } : { path: at }), label, ...(note ? { note } : {}), as, ...(size !== undefined && !url ? { size } : {}) }];
+    });
+    if (!items.length) return { error: "show needs items: each a file you made (its path: a picture, video, sound, PDF, .md, .csv, .html or .txt) or a page served on this computer (http://localhost:PORT/…), with a label." };
+    if (new Set(items.map((i) => i.label.toLowerCase())).size < items.length) return { error: "Each item needs a label of its own." };
+    const pick = args.pick === true && items.length >= 2;
+    const recommended = pick ? text(args.recommended, 60) : "";
+    return { card: { ...card, shown: items, ...(pick ? { pick: true } : {}), ...(recommended && items.some((i) => i.label === recommended) ? { recommended } : {}), ...(pick && args.wait === true ? { wait: true } : {}) } };
   }
   if (kind === "timeline") {
     const events = list(args.events, 20).flatMap((e): TimelineEvent[] => {

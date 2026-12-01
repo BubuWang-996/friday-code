@@ -11,6 +11,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { appAddress, browserKey, readOutput, secretField, setBrowserDriver, webPage, type BrowserAnswer, type BrowserAsk } from "../browser-driver.js";
+import { screenLane, signInPage, signInStep, type PageForSignIn } from "../browser-screen.js";
+import { MAIN_LANE } from "../types.js";
 
 interface Panel {
   /** The panel's tabs, by the page's own id: each a webview's webContents id. */
@@ -33,6 +35,13 @@ const background = new Map<string, { win: BrowserWindow; at: number }>();
 const waiting = new Map<string, { before: Set<string>; done: (id: number | null) => void }>();
 /** Each session's asks for a panel tab, one after another: the page says only that a tab came, not whose it is. */
 const opening = new Map<string, Promise<unknown>>();
+/**
+ * Each crew mate's screen, by browserKey: the webview the page draws beside its chat (client/MateScreen.tsx ScreenHost; Arun,
+ * 2026-11-30: "4 · A screen you can watch"), its own page for as long as the window is open, whichever page the person is on.
+ */
+const screens = new Map<string, number>();
+/** Asks for a mate's screen, waiting for the page to draw it: one per mate. */
+const screenWaits = new Map<string, (id: number | null) => void>();
 /** The pages an agent has driven, each held off Friday's own address and this computer's files. */
 const guarded = new WeakSet<WebContents>();
 /** Friday's own address (local/desktop.ts), once it is running. */
@@ -105,7 +114,22 @@ export function registerBrowser(getWin: () => BrowserWindow | null, fromApp: (e:
   ipcMain.on("friday:browser-gone", (e, sid: unknown) => {
     if (fromApp(e) && typeof sid === "string") panels.delete(sid);
   });
-  setBrowserDriver({ act: (sid, ask, signal, lane) => act(getWin, sid, lane, ask, signal), wedged });
+  // A mate's screen drawn (its webview's id) or closed (0).
+  ipcMain.on("friday:browser-screen", (e, sid: unknown, lane: unknown, wcId: unknown) => {
+    if (!fromApp(e) || typeof sid !== "string" || typeof lane !== "string") return;
+    const key = browserKey(sid, lane);
+    const wc = typeof wcId === "number" && wcId > 0 ? alive(wcId) : null;
+    if (!wc) return void screens.delete(key);
+    screens.set(key, wc.id);
+    guard(wc);
+    // A link that opens a window opens in its place, on the web only, as a background page's does.
+    wc.setWindowOpenHandler(({ url }) => {
+      if (webPage(url) && !ownApp(url)) void wc.loadURL(url).catch(() => {});
+      return { action: "deny" };
+    });
+    screenWaits.get(key)?.(wc.id);
+  });
+  setBrowserDriver({ act: (sid, ask, signal, lane) => act(getWin, sid, lane, ask, signal), wedged, where: (sid, lane) => ((wc) => (wc ? { url: wc.getURL(), title: wc.getTitle() } : null))(current(sid, browserKey(sid, lane))) });
   // For a check by hand without a coding tool: FRIDAY_BROWSER_DEBUG=1 puts the driver where the main process's inspector reaches it.
   if (process.env.FRIDAY_BROWSER_DEBUG === "1") (globalThis as Record<string, unknown>).fridayBrowser = (sid: string, ask: BrowserAsk, lane?: string) => act(getWin, sid, lane, ask);
 }
@@ -176,6 +200,35 @@ function askPanel(getWin: () => BrowserWindow | null, sid: string, url: string):
   });
 }
 
+/** A crew mate's screen, asked of the page and drawn there with `url` on it; null when the window can't draw one. */
+function screenTab(getWin: () => BrowserWindow | null, sid: string, lane: string, url: string): Promise<number | null> {
+  const win = getWin();
+  const key = browserKey(sid, lane);
+  if (!win || win.isDestroyed()) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const t = setTimeout(() => finish(null), 6_000);
+    function finish(id: number | null) {
+      clearTimeout(t);
+      if (screenWaits.get(key) === finish) screenWaits.delete(key);
+      resolve(id);
+    }
+    screenWaits.set(key, finish);
+    win.webContents.send("friday:screen-open", { sid, lane, url });
+  });
+}
+
+/** What a mate's screen shows the person of each step (ScreenHost): busy or done, where it acts, and the page after. */
+function tellScreen(getWin: () => BrowserWindow | null, sid: string, lane: string, wc: WebContents, said: Record<string, unknown>): void {
+  if (screens.get(browserKey(sid, lane)) !== wc.id) return;
+  const win = getWin();
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.webContents.send("friday:screen-act", { sid, lane, at: Date.now(), url: wc.getURL(), title: wc.getTitle(), ...said });
+  } catch {
+    // The window going: nothing to show it on.
+  }
+}
+
 /** The agent's background page (`key`, browserKey), made when first needed. */
 function backgroundPage(key: string): WebContents {
   let b = background.get(key);
@@ -203,6 +256,12 @@ function anotherHas(sid: string, key: string, id: number): boolean {
 
 /** The page this agent works in now: the tab it used last, else the panel's showing tab when no other agent has it, else none yet. */
 function current(sid: string, key: string): WebContents | null {
+  // A crew mate's own screen, whenever the page draws one.
+  const screen = alive(screens.get(key));
+  if (screen) {
+    used.set(key, screen.id);
+    return screen;
+  }
   const last = alive(used.get(key));
   if (last) return last;
   const p = panels.get(sid);
@@ -241,7 +300,27 @@ const BOX = (ref: number) => `(() => {
   if (!el) return null;
   el.scrollIntoView({ block: "center", inline: "center" });
   const r = el.getBoundingClientRect();
-  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height, tag: el.tagName.toLowerCase() };
+  const label = (el.getAttribute("aria-label") || el.innerText || el.value || el.placeholder || el.title || el.name || "").replace(/\s+/g, " ").trim().slice(0, 60);
+  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), w: r.width, h: r.height, tag: el.tagName.toLowerCase(), label: el.type === "password" ? "" : label, top: Math.round(r.top), left: Math.round(r.left) };
+})()`;
+
+/**
+ * What a crew mate's step reads of a page before it types or clicks there, to tell a sign-in it mustn't do (browser-screen.ts
+ * signInStep): a password field showing, whether the element is in that form, its words, and whether it takes a password itself.
+ */
+const SIGNIN = (ref: number) => `(() => {
+  const seen = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const pw = [...document.querySelectorAll('input[type=password]')].filter(seen);
+  const el = document.querySelector('[data-friday-ref="${ref}"]');
+  const form = el && el.closest ? el.closest("form") : null;
+  const ac = el ? String(el.autocomplete || el.getAttribute("autocomplete") || "") : "";
+  return {
+    url: location.href,
+    password: pw.length > 0,
+    inForm: !!form && pw.some((p) => form.contains(p)),
+    label: el ? (el.getAttribute("aria-label") || el.innerText || el.value || el.title || "").replace(/\s+/g, " ").trim().slice(0, 60) : "",
+    secret: !!el && (String(el.type || "").toLowerCase() === "password" || /(^|\s)(current-password|new-password|one-time-code)/i.test(ac)),
+  };
 })()`;
 
 /** What a field says it takes, to refuse typing a secret into it (browser-driver.ts secretField). */
@@ -249,6 +328,25 @@ const FIELD = (ref: number) => `(() => {
   const el = document.querySelector('[data-friday-ref="${ref}"]');
   return el ? { type: String(el.type || ""), autocomplete: String(el.autocomplete || el.getAttribute("autocomplete") || ""), name: String(el.name || "") } : null;
 })()`;
+
+/** The page as a sign-in check reads it, or null when it can't be read (a page mid-load): then the step goes on as before. */
+async function pageFor(wc: WebContents, ref: number): Promise<PageForSignIn | null> {
+  try {
+    return (await wc.executeJavaScript(SIGNIN(ref))) as PageForSignIn;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the page a mate just opened asks to sign in, for a word in its answer. */
+async function signInHint(wc: WebContents): Promise<boolean> {
+  try {
+    const p = (await wc.executeJavaScript(SIGNIN(0))) as PageForSignIn;
+    return signInPage(p.url, p.password);
+  } catch {
+    return false;
+  }
+}
 
 const KEYS: Record<string, string> = { enter: "Enter", return: "Enter", escape: "Escape", esc: "Escape", tab: "Tab", backspace: "Backspace", delete: "Delete", space: "Space", arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right", up: "Up", down: "Down", left: "Left", right: "Right", pageup: "PageUp", pagedown: "PageDown", home: "Home", end: "End" };
 
@@ -261,9 +359,12 @@ function press(wc: WebContents, key: string): void {
   wc.sendInputEvent({ type: "keyUp", keyCode: code });
 }
 
-async function click(wc: WebContents, ref: number): Promise<string | null> {
-  const box = (await wc.executeJavaScript(BOX(ref))) as { x: number; y: number; w: number; h: number; tag: string } | null;
+type Box = { x: number; y: number; w: number; h: number; tag: string; label?: string; top?: number; left?: number };
+
+async function click(wc: WebContents, ref: number, shown?: (box: Box) => void): Promise<string | null> {
+  const box = (await wc.executeJavaScript(BOX(ref))) as Box | null;
   if (!box) return `There's no element ${ref} on the page now: read it again for the current numbers.`;
+  shown?.(box);
   if (box.w > 0 && box.h > 0) {
     await new Promise((r) => setTimeout(r, 120));
     wc.sendInputEvent({ type: "mouseMove", x: box.x, y: box.y });
@@ -273,7 +374,25 @@ async function click(wc: WebContents, ref: number): Promise<string | null> {
   return null;
 }
 
+/**
+ * One action, and for a crew mate's screen what the person sees of it (tellScreen): busy while it runs, done after, the page it
+ * left. A step the person watches never hangs on telling them.
+ */
 async function act(getWin: () => BrowserWindow | null, sid: string, lane: string | undefined, ask: BrowserAsk, signal?: AbortSignal): Promise<BrowserAnswer> {
+  const ln = lane ?? MAIN_LANE;
+  const crew = await screenLane(sid, ln);
+  const before = crew ? alive(screens.get(browserKey(sid, ln))) : null;
+  if (before) tellScreen(getWin, sid, ln, before, { action: ask.action, busy: true, ...(ask.text && ask.action === "type" ? { text: ask.text.slice(0, 80) } : {}) });
+  let r: BrowserAnswer | undefined;
+  try {
+    return (r = await actOn(getWin, sid, ln, ask, crew, signal));
+  } finally {
+    const after = crew ? alive(screens.get(browserKey(sid, ln))) : null;
+    if (after) tellScreen(getWin, sid, ln, after, { action: ask.action, busy: false, ...(r?.isError ? { failed: true } : {}), ...(r?.signIn ? { signIn: true } : {}) });
+  }
+}
+
+async function actOn(getWin: () => BrowserWindow | null, sid: string, lane: string, ask: BrowserAsk, crew: boolean, signal?: AbortSignal): Promise<BrowserAnswer> {
   if (signal?.aborted) return { output: "Stopped.", isError: true };
   const key = browserKey(sid, lane);
   const bg = background.get(key);
@@ -296,6 +415,18 @@ async function act(getWin: () => BrowserWindow | null, sid: string, lane: string
     }
     // Back from a page of its own checks: to the panel tab it had, or a new one, the session being open.
     if (aside.delete(key) && onBackground(wc)) wc = ((t) => (t && !anotherHas(sid, key, t.id) ? t : null))(alive(panelUsed.get(key)));
+    // A crew mate's page is its screen, beside its chat: drawn now if it isn't yet, and its one page (a new tab is the same page).
+    const had = crew ? alive(screens.get(key)) : null;
+    const screen = had ?? (crew ? alive((await screenTab(getWin, sid, lane, ask.url!)) ?? undefined) : null);
+    if (screen) {
+      wc = screen;
+      guard(wc);
+      used.set(key, wc.id);
+      // A screen just drawn is already on its way to the address.
+      if (had) void wc.loadURL(ask.url!).catch(() => {});
+      await settled(wc);
+      return { output: `Opened ${wc.getURL()}: “${wc.getTitle()}”. The person sees this page beside your chat. Read it to see what is there.${(await signInHint(wc)) ? " It asks to sign in: only the person signs in, so if you need to be signed in, go to type or press on it and Friday asks them." : ""}` };
+    }
     if (!wc || ask.new_tab) {
       const id = await panelTab(getWin, sid, ask.url!);
       wc = alive(id ?? undefined) ?? backgroundPage(key);
@@ -317,16 +448,19 @@ async function act(getWin: () => BrowserWindow | null, sid: string, lane: string
       return { output: readOutput(r, where(key, wc)) };
     }
     case "click": {
-      const missing = await click(wc, ask.ref!);
+      if (crew && signInStep("click", await pageFor(wc, ask.ref!))) return { output: "", signIn: wc.getURL() };
+      const missing = await click(wc, ask.ref!, (b) => tellScreen(getWin, sid, lane, wc!, { action: "click", busy: true, point: b, label: b.label ?? "" }));
       if (missing) return { output: missing, isError: true };
       await settled(wc, 8_000);
       return { output: `Clicked ${ask.ref}. Now on ${wc.getURL()}: “${wc.getTitle()}”. Read it to see what changed.` };
     }
     case "type": {
+      // A crew mate on a sign-in: asked of the person, with a card in the chat (browser-screen.ts), never typed.
+      if (crew && signInStep("type", await pageFor(wc, ask.ref!))) return { output: "", signIn: wc.getURL() };
       // A password, a card's number or code: never typed by an agent, as its instructions say.
       if (secretField((await wc.executeJavaScript(FIELD(ask.ref!))) as { type: string; autocomplete: string; name: string } | null))
         return { output: `Field ${ask.ref} takes a password or a card's details: agents never type those. Ask the person to fill it in themselves.`, isError: true };
-      const missing = await click(wc, ask.ref!);
+      const missing = await click(wc, ask.ref!, (b) => tellScreen(getWin, sid, lane, wc!, { action: "type", busy: true, point: b, label: b.label ?? "", text: ask.text!.slice(0, 80) }));
       if (missing) return { output: missing, isError: true };
       // What was in the field goes, so the text is the field's whole value.
       await wc.executeJavaScript(`(() => { const el = document.querySelector('[data-friday-ref="${ask.ref}"]'); if (!el) return; el.focus(); if (typeof el.select === "function") el.select(); else document.execCommand("selectAll"); })()`);

@@ -14,6 +14,14 @@
 #   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD           a Developer ID Application certificate (.p12, base64) and its password
 #   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER   an App Store Connect API key (.p8, whole or base64) for notarizing
 #   WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD           a Windows code-signing certificate (.pfx, base64) and its password
+#   UPDATES_TOKEN                                a token that can write to splashxmoon/friday-updates (contents: write)
+#
+# The update feed lives in a repository of its own, splashxmoon/friday-updates (Arun, 2026-11-30: "how can we get rid of this
+# update noise?"): the apps' update checks (latest*.yml), their downloads (the .zip, the blockmaps, and on Windows and Linux the
+# installers themselves) all go there, and this repository's release holds only what people download, so its download counts
+# are people's. Apps from before v0.4.9 still read this repository's feed, so it is published here too while the repository
+# variable FEED_ON_CODE isn't "false"; set it once nearly every install is on v0.4.9 or later. Without UPDATES_TOKEN (a fork),
+# everything goes here as before and the app is built to update from here.
 name: Release
 
 on:
@@ -32,6 +40,9 @@ on:
 permissions:
   contents: read
 
+env:
+  UPDATES_REPO: splashxmoon/friday-updates
+
 jobs:
   prepare:
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
@@ -46,6 +57,25 @@ jobs:
         run: |
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "Friday $TAG" --generate-notes
+          fi
+      # The feed's draft is made here too, before an hour of builds: a token that has expired or can't write to the feed's
+      # repository fails the release now, not after every installer is built.
+      - name: Make the feed's draft release
+        env:
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$UPDATES_TOKEN" ]; then
+            echo "::warning::No UPDATES_TOKEN: the apps built now update from $GITHUB_REPOSITORY, and its feed is published here."
+            exit 0
+          fi
+          export GH_TOKEN="$UPDATES_TOKEN"
+          if ! gh release view "$TAG" --repo "$UPDATES_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$UPDATES_REPO" --draft --title "Friday $TAG (updates)" \
+              --notes "The update feed for Friday $TAG. To download Friday, go to https://github.com/$GITHUB_REPOSITORY/releases/latest" || {
+              echo "::error::UPDATES_TOKEN can't make a release in $UPDATES_REPO: it may have expired, or lack Contents: write on that repository."
+              exit 1
+            }
           fi
 
   build:
@@ -81,8 +111,14 @@ jobs:
           WIN_CERT: ${{ secrets.WIN_CSC_LINK }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           UNSIGNED_OK: ${{ inputs.unsigned == true || vars.ALLOW_UNSIGNED == 'true' }}
+          HAS_UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN != '' }}
         run: |
           args=(--publish never)
+          # No token for the feed's repository (a fork): the app updates from this one, where the feed is then published.
+          if [ "$HAS_UPDATES_TOKEN" != "true" ]; then
+            node -e 'const f="package.json",p=JSON.parse(require("fs").readFileSync(f,"utf8"));p.build.publish=[{provider:"github",owner:process.env.GITHUB_REPOSITORY.split("/")[0],repo:process.env.GITHUB_REPOSITORY.split("/")[1]}];require("fs").writeFileSync(f,JSON.stringify(p,null,2))'
+            echo "::warning::No UPDATES_TOKEN: this build updates from $GITHUB_REPOSITORY, and its feed is published here."
+          fi
           if [ "$RUNNER_OS" = "macOS" ]; then
             if [ -n "$MAC_CERT" ] && [ -n "$APPLE_KEY" ]; then
               export CSC_LINK="$MAC_CERT" CSC_KEY_PASSWORD="$MAC_CERT_PASSWORD"
@@ -182,15 +218,31 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          FEED_ON_CODE: ${{ vars.FEED_ON_CODE }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(release/*.dmg release/*.zip release/*.exe release/*.AppImage release/*.blockmap release/latest*.yml)
-          [ ${#files[@]} -gt 0 ] || { echo "::error::No installers were built."; exit 1; }
-          gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          people=(release/*.dmg release/*.exe release/*.AppImage)
+          feed=(release/*.zip release/*.blockmap release/latest*.yml)
+          [ ${#people[@]} -gt 0 ] || { echo "::error::No installers were built."; exit 1; }
+          # What people download, here.
+          here=("${people[@]}")
+          # The feed too while apps from before v0.4.9 still read it here, or always without a feed repository.
+          if [ -z "$UPDATES_TOKEN" ] || [ "$FEED_ON_CODE" != "false" ]; then here+=("${feed[@]}"); fi
+          gh release upload "$TAG" "${here[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           echo "### Friday $TAG" >> "$GITHUB_STEP_SUMMARY"
-          for f in "${files[@]}"; do echo "- ${f##*/}" >> "$GITHUB_STEP_SUMMARY"; done
+          for f in "${here[@]}"; do echo "- ${f##*/}" >> "$GITHUB_STEP_SUMMARY"; done
+          # Everything the apps update from, in the feed's own repository, as a draft until the release is published.
+          if [ -n "$UPDATES_TOKEN" ]; then
+            if ! GH_TOKEN="$UPDATES_TOKEN" gh release view "$TAG" --repo "$UPDATES_REPO" >/dev/null 2>&1; then
+              GH_TOKEN="$UPDATES_TOKEN" gh release create "$TAG" --repo "$UPDATES_REPO" --draft --title "Friday $TAG (updates)" \
+                --notes "The update feed for Friday $TAG. To download Friday, go to https://github.com/$GITHUB_REPOSITORY/releases/latest"
+            fi
+            GH_TOKEN="$UPDATES_TOKEN" gh release upload "$TAG" "${people[@]}" "${feed[@]}" --repo "$UPDATES_REPO" --clobber
+            echo "Feed: $UPDATES_REPO" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   publish:
     needs: [build, attach]
@@ -202,8 +254,39 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        run: |
+          set -euo pipefail
+          # The feed first: an app sees the new version only once its files are all there.
+          if [ -n "$UPDATES_TOKEN" ]; then GH_TOKEN="$UPDATES_TOKEN" gh release edit "$TAG" --repo "$UPDATES_REPO" --draft=false --latest; fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+      # What an app asks for, asked the way it asks: each feed it reads must now name this version.
+      - name: Check the feed serves this version
+        env:
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          FEED_ON_CODE: ${{ vars.FEED_ON_CODE }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -uo pipefail
+          want="version: ${TAG#v}"
+          repos=()
+          if [ -n "$UPDATES_TOKEN" ]; then repos+=("$UPDATES_REPO"); fi
+          if [ -z "$UPDATES_TOKEN" ] || [ "$FEED_ON_CODE" != "false" ]; then repos+=("$GITHUB_REPOSITORY"); fi
+          bad=0
+          for repo in "${repos[@]}"; do
+            for f in latest-mac.yml latest.yml latest-linux.yml; do
+              got=""
+              # GitHub's latest/download redirect can lag the publish by a few seconds.
+              for i in 1 2 3 4 5 6; do
+                got="$(curl -fsSL "https://github.com/$repo/releases/latest/download/$f" | grep -m1 '^version:' || true)"
+                [ "$got" = "$want" ] && break
+                sleep 10
+              done
+              if [ "$got" = "$want" ]; then echo "$repo $f: ${TAG#v}"; else echo "::error::$repo $f says \"${got:-nothing}\", not ${TAG#v}"; bad=1; fi
+            done
+          done
+          exit $bad
 
   # winget: each new version goes to microsoft/winget-pkgs as a pull request, once the first version is in the catalog
   # (packaging/winget/README.md) and the repository has a WINGET_TOKEN secret. Without it this job does nothing.

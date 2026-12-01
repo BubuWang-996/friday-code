@@ -12,7 +12,7 @@
  * - Workflows: the team's automations, each run a board in a room (TeamWorkflows.tsx).
  *
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import { TimeField } from "./time-field.js";
 import { ChartColumnIcon, SendIcon, ChevronLeftIcon, ChevronRightIcon, EllipsisIcon, PencilIcon, PlusIcon, XIcon, InfinityIcon, PanelRightIcon, ListChecksIcon, FileCodeIcon, FileTextIcon, GitPullRequestIcon, ImageIcon, PackageIcon, CirclePauseIcon, KanbanSquareIcon, MessagesSquareIcon, MoonIcon, PlayIcon, SquareIcon, SunIcon, WorkflowIcon, FolderGit2Icon } from "lucide-react";
@@ -35,7 +35,6 @@ import { plainLine } from "./team-room.js";
 import { agoShort, Face, foldersOf, MateRing, markStopped, mateOn, mateStatus, openThread, ownOf, refreshTeam, RoomFaces, short, threadSaid, useTeamNow, isTeamSid, type RoomView } from "./Teammates.js";
 import type { TeammateView } from "../teammates.js";
 import { WorkspaceCard } from "./Workspace.js";
-import { SpendPage } from "./SpendPage.js";
 import { openBring } from "./crew-carry-open.js";
 import { loadRecents } from "./storage.js";
 import { assignedTasks, TeamBoard } from "./TeamBoard.js";
@@ -48,6 +47,9 @@ import { folderName, isFolderPath, showProject } from "../room-project.js";
 import { SkillsDialog, skillsWaiting, useSkills } from "./CrewSkills.js";
 import { isLocal } from "./edition.js";
 import { DEFAULT_RUN_TOKENS, RUN_BUDGETS, runBudgetLine } from "../team-budget.js";
+// What a room or mate spent: loaded the first time its page opens, not with every session screen (the session link's budget,
+// client-bundle.test.ts; 2026-11-30).
+const SpendPage = lazy(() => import("./SpendPage.js").then((m) => ({ default: m.SpendPage })));
 
 /**
  * In the local edition, stepping away, coming back and a stop are each a line in the Crew room (Activity.tsx team.away, run.pause),
@@ -380,7 +382,11 @@ export function RoomProfile({ identity, state, events, send, notify }: { identit
           {page === "away" && <AwaySwitch identity={identity} notify={notify} embedded={done} />}
           {page === "project" && <RoomProjectPage identity={identity} room={r!} members={members.map((x) => x.m)} notify={notify} />}
           {page === "send" && <RoomSend identity={identity} sid={sid} roomId={crew ? null : r!.id} name={crew ? "the Crew room" : r!.name} notify={notify} />}
-          {page === "spend" && <SpendPage identity={identity} query={crew ? "crew=1" : `room=${encodeURIComponent(r!.id)}`} who={crew ? "The crew" : r!.name} />}
+          {page === "spend" && (
+            <Suspense fallback={null}>
+              <SpendPage identity={identity} query={crew ? "crew=1" : `room=${encodeURIComponent(r!.id)}`} who={crew ? "The crew" : r!.name} />
+            </Suspense>
+          )}
         </div>
       </section>
     );

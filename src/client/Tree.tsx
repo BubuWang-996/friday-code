@@ -9,6 +9,7 @@ import { MAIN_LANE } from "../types.js";
 import { agentNameFor, patchLines } from "./Activity.js";
 import { argsOf } from "./args.js";
 import { CodeEditor, CodeReader, QuickOpen } from "./Editor.js";
+import { SymbolArea } from "./SymbolPop.js";
 import type { Send } from "./useSession.js";
 import { Icon, type IconName } from "./icons.js";
 import { ContextMenu, SkeletonCode, SkeletonLines, SkeletonTree, relTime } from "./ui.js";
@@ -698,7 +699,9 @@ function FileView({
         </EmptyState>
       ) : canEdit && send ? (
         <>
-          <CodeEditor path={path} value={value} line={line} onChange={onDraft} onSave={() => void save()} />
+          <SymbolArea sid={sid} invite={invite} lane={lane} path={path}>
+            <CodeEditor path={path} value={value} line={line} onChange={onDraft} onSave={() => void save()} />
+          </SymbolArea>
           <div className="tree-edit-bar">
             <span className="muted small">{dirty ? "Unsaved changes · ⌘S" : saved ? "Saved" : "Saved on this machine"}</span>
             {change && (
@@ -716,7 +719,9 @@ function FileView({
         </>
       ) : (
         <>
-          <CodeReader path={path} value={value} />
+          <SymbolArea sid={sid} invite={invite} lane={lane} path={path}>
+            <CodeReader path={path} value={value} />
+          </SymbolArea>
           {change && (
             <div className="tree-edit-bar">
               <span className="muted small">Changed by {agentNameFor(state, change.lane)}</span>

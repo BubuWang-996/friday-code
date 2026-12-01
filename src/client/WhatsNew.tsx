@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isLocal } from "./edition.js";
 import { Icon } from "./icons.js";
@@ -7,6 +7,9 @@ import { BlobFace } from "./teammate-face.js";
 import { useTeamNow } from "./Teammates.js";
 import { REPO_URL, WHATS_NEW, notesUrl, whatsNewDue } from "./whats-new.js";
 import "./whats-new.css";
+
+// A release told as a bento (whats-new.ts): its drawings load only when the sheet opens, never with the app.
+const BentoSheet = lazy(() => import("./whats-new-bento.js").then((m) => ({ default: m.BentoSheet })));
 
 /**
  * What's new, once after an update (Arun, 2026-11-03: "Can we add a what's new card pop up after the user updates their app as
@@ -33,27 +36,8 @@ const markSeen = () => {
     localStorage.setItem(SEEN, WHATS_NEW.version);
   } catch {}
 };
-/** Someone new, as the welcome opens for them (Setup.tsx): what's new is everything to them, so these notes aren't. */
-export const markWhatsNewSeen = markSeen;
 
-// The version that ran here last, read once as the page loads (before this start writes its own over it).
-const LAST = "friday.lastVersion";
-let lastAtStart: string | null | undefined;
-const lastVersion = () => {
-  if (lastAtStart !== undefined) return lastAtStart;
-  try {
-    lastAtStart = localStorage.getItem(LAST);
-  } catch {
-    lastAtStart = null;
-  }
-  return lastAtStart;
-};
-const noteVersion = (v: string) => {
-  try {
-    localStorage.setItem(LAST, v);
-  } catch {}
-};
-// Past the welcome before: it keeps that per person (Setup.tsx).
+// Past the welcome before: it keeps that per person (Setup.tsx). Asked only of a Friday too old to say when its data first ran.
 const knew = (userId: string) => {
   try {
     return !!localStorage.getItem(`mpa.setup.${userId}`);
@@ -61,6 +45,10 @@ const knew = (userId: string) => {
     return false;
   }
 };
+
+/** Put away for these notes beside the data too (local/whats-new-keep.ts): a new port or cleared page storage keeps it put away. */
+const keepShown = () =>
+  void fetch("/api/whats-new/shown", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", "x-friday-local": "1" }, body: JSON.stringify({ version: WHATS_NEW.version }) }).catch(() => {});
 
 // Across the top, the tallest in the middle: the lead there, the rest either side of it, lower as they go out.
 export const SPOTS = [
@@ -108,28 +96,24 @@ export function WhatsNew({ userId }: { userId: string }) {
   const [running, setRunning] = useState("");
   useEffect(() => {
     if (!isLocal()) return;
-    const last = lastVersion();
     void fetch("/api/version", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((b: { version?: string } | null) => {
+      .then((b: { version?: string; whatsNew?: { first?: string; shown?: string | null } } | null) => {
         const v = b?.version ?? "";
         if (!v) return;
-        // Asked of this start's own: the last version is read before this one is written.
-        setRunning(whatsNewDue({ notes: WHATS_NEW.version, running: v, last, shown: seen(), knew: knew(userId) }) ? v : "");
-        noteVersion(v);
+        const first = b?.whatsNew?.first ?? (knew(userId) ? "older" : null);
+        setRunning(whatsNewDue({ notes: WHATS_NEW.version, running: v, first, shown: [b?.whatsNew?.shown ?? null, seen()] }) ? v : "");
       })
       .catch(() => {});
   }, [userId]);
   useEffect(() => {
     if (!known || !running) return;
-    // A moment after the window has drawn, in Code or the Crew alike. Someone new is shown the welcome instead, which marks these
-    // notes as seen as it opens; one who already knows Friday and finds the welcome up (no coding tool ready yet) is shown them
-    // once it's gone.
-    let left = 120;
+    // A moment after the window has drawn, in Code or the Crew alike; with the welcome up (no coding tool ready yet), once it has
+    // gone, however long that takes: never given up on, so an update's notes always come.
     const look = () => {
       if (seen() === WHATS_NEW.version) return;
       if (!document.querySelector(".setup-overlay")) return setOpen(true);
-      if (--left > 0) id = setTimeout(look, 1000);
+      id = setTimeout(look, 1000);
     };
     let id = setTimeout(look, 1400);
     return () => clearTimeout(id);
@@ -140,7 +124,14 @@ export function WhatsNew({ userId }: { userId: string }) {
     return () => window.removeEventListener("friday:whats-new", on);
   }, []);
   if (!open) return null;
-  return <Sheet onClose={() => (markSeen(), setOpen(false))} />;
+  const close = () => (markSeen(), keepShown(), setOpen(false));
+  return WHATS_NEW.bento ? (
+    <Suspense fallback={null}>
+      <BentoSheet onClose={close} />
+    </Suspense>
+  ) : (
+    <Sheet onClose={close} />
+  );
 }
 
 function Sheet({ onClose }: { onClose: () => void }) {
@@ -169,7 +160,7 @@ function Sheet({ onClose }: { onClose: () => void }) {
           <h2 id="wn-title">{title ?? "What's new in Friday"}</h2>
           <p className="wn-sub">{summary}</p>
           <ul className="wn-grid">
-            {items.slice(0, 4).map((it) => (
+            {(items ?? []).slice(0, 4).map((it) => (
               <li key={it.title}>
                 <span className="wn-tile" aria-hidden="true">
                   <Icon name={it.icon} size={15} />

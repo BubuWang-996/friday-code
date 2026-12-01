@@ -158,7 +158,7 @@ export function RefactorPlanCard({ plan }: { plan: RefactorPlan }) {
           <span className="rfp-said" role="status">{sent && !phase ? "On it" : "Going ahead"}</span>
         ) : (
           <>
-            <button type="button" className="rfp-btn on" onClick={() => send(GO_AHEAD_ASK, true)} title="Make every change, run the checks, leave the commit to you. It works in Auto, then goes back to the mode you picked.">
+            <button type="button" className="rfp-btn on" onClick={() => send(GO_AHEAD_ASK, true)} title="Make every change, run the checks, leave the commit to you. It works in the mode you picked.">
               Go ahead
             </button>
             <button type="button" className="rfp-btn" onClick={changeIt}>

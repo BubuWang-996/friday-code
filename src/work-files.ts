@@ -145,6 +145,8 @@ const TYPES: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif",
   ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".m4v": "video/mp4",
   ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+  // A page's own stylesheet and fonts, read through its pass (work-frame.ts).
+  ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
 };
 
 /** Folders nobody writes a piece into: tools' own, and dependencies. */
@@ -266,15 +268,15 @@ export function inside(base: string, full: string): boolean {
 }
 
 /** A file in one of the folders, by its path there: never one outside it, by `..`, an absolute path or a link. */
-export async function workPath(root: string, rel: string): Promise<string | null> {
+export async function workPath(root: string, rel: string, kind: (file: string) => boolean = (f) => !!workKind(f)): Promise<string | null> {
   if (!rel || networkPath(root) || networkPath(rel) || rel.includes("\0")) return null;
   // Inside the folder as written, before the disk is asked anything; then again once links are followed.
   const lexical = path.resolve(root, rel);
-  if (!inside(path.resolve(root), lexical) || !workKind(lexical)) return null;
+  if (!inside(path.resolve(root), lexical) || !kind(lexical)) return null;
   try {
     const base = await realpath(root);
     const full = await realpath(lexical);
-    return inside(base, full) && workKind(full) ? full : null;
+    return inside(base, full) && kind(full) ? full : null;
   } catch {
     return null;
   }
@@ -330,13 +332,16 @@ export async function findWork(roots: string[], rel: string): Promise<string | n
 export const shotsDir = (): string => path.join(process.env.FRIDAY_HOME || path.join(os.homedir(), ".friday"), "shots");
 
 /**
- * A picture or video an agent shows in the chat by its full path (a screenshot it took, an image it made), which needn't be in
- * its folder: one in the session's folders (`roots`) or Friday's screenshots, or one the session's log names (`named`, asked only
- * when it is neither). Never anything else (no text, no documents), never a folder, never a path on another computer.
+ * A file an agent shows in the chat by its full path (a screenshot it took, an image it made, a PDF or page it wrote): one in the
+ * session's folders (`roots`) or Friday's screenshots; a picture or video also one the session's log names (`named`, asked only
+ * when it is neither). Never a folder, never a path on another computer.
  */
 export async function shownFile(abs: string, roots: string[] = [], named: (abs: string) => boolean | Promise<boolean> = () => false): Promise<string | null> {
   if (!path.isAbsolute(abs) || networkPath(abs) || abs.includes("\0")) return null;
-  const kindOf = (p: string) => workKind(p) === "image" || workKind(p) === "video";
+  // A document an agent shows (gen-ui.ts show: a PDF, a .md, a .csv, a page) only from the session's folders or the screenshots;
+  // a picture or video also from anywhere the session's log names it.
+  const kindOf = (p: string) => !!workKind(p);
+  const anywhere = (p: string) => workKind(p) === "image" || workKind(p) === "video";
   if (!kindOf(abs)) return null;
   try {
     const full = await realpath(abs);
@@ -346,7 +351,7 @@ export async function shownFile(abs: string, roots: string[] = [], named: (abs: 
       const base = await realpath(r).catch(() => null);
       if (base && inside(base, full)) return full;
     }
-    return (await named(abs)) ? full : null;
+    return anywhere(full) && (await named(abs)) ? full : null;
   } catch {
     return null;
   }

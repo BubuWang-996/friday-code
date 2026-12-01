@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { SYMBOL, symbolHits } from "../symbols.js";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { EngineMode, RepoCall } from "../types.js";
@@ -102,7 +103,7 @@ const envNames = (text: string) => [...envVars(text).values()].map((n) => `${n}=
 
 export type RepoOp = RepoCall["op"];
 /** What each op needs the host to have allowed. Anything above it is refused. */
-const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits" };
+const NEEDS: Record<RepoOp, EngineMode> = { tree: "plan", read: "plan", search: "plan", symbol: "plan", write: "edits", edit: "edits", shell: "full", baseline: "full", checkpoint: "edits", restore: "edits", commit: "edits", publish: "full", remote: "plan", branches: "plan", switch: "edits", prcomments: "plan", prstatus: "plan", prchecks: "plan", prdetail: "plan", preview: "full", ios: "full", environment: "plan", context: "plan", bgstart: "full", bgread: "plan", bgstop: "plan", diff: "plan", commands: "plan", terminal: "plan", apply: "edits", status: "plan", log: "plan", show: "plan", gitdiff: "plan", compare: "plan", stage: "edits", unstage: "edits", hunk: "edits", discard: "edits", pull: "edits", renamebranch: "edits" };
 const RANK: Record<EngineMode, number> = { plan: 0, edits: 1, full: 2 };
 
 export interface RepoRequest extends RepoCall {
@@ -140,6 +141,12 @@ export async function readRepo(root: string, req: RepoRequest): Promise<string> 
   if (req.op === "tree") return tree(base, req.path ?? "");
   if (req.op === "read") return read(base, req.path ?? "", req.offset ?? 0, !!req.raw, !!req.person);
   if (req.op === "search") return search(base, req.query ?? "", req.path ?? "");
+  // Where a name is defined and used (symbols.ts): the folder searched as above, each line read for a definition.
+  if (req.op === "symbol") {
+    const name = (req.query ?? "").trim();
+    if (!SYMBOL.test(name)) return JSON.stringify({ error: "That isn't a name to look up." });
+    return JSON.stringify(symbolHits(await search(base, name, ""), name, req.path ?? ""));
+  }
   if (req.op === "write") return write(base, req.path ?? "", req.content ?? "");
   if (req.op === "edit") return edit(base, req.path ?? "", req.find ?? "", req.content ?? "");
   if (req.op === "remote") return JSON.stringify(await remoteOf(base));
@@ -293,7 +300,7 @@ async function baseline(base: string, command: string, ref: string, timeoutSec?:
   }
 }
 
-const MODE_WORDS: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Auto" };
+const MODE_WORDS: Record<EngineMode, string> = { plan: "Plan", edits: "Manual", full: "Full access" };
 
 async function walk(base: string, dir: string, out: string[], depth: number, max = MAX_FILES): Promise<void> {
   if (out.length >= max || depth < 0) return;

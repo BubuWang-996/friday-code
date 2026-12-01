@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { doneChime } from "./chime.js";
 import { doneChimeOn } from "./prefs.js";
 import { isLocal } from "./edition.js";
@@ -167,6 +167,9 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
     addEventListener("resize", lift);
     return () => (ro.disconnect(), removeEventListener("resize", lift));
   }, [up, activeSid]);
+  // One array for as long as it is asked: a new one each render had the stack take it as new notices, reset and measure itself again
+  // (a layout of the page) on every live event of a busy session (soak profile, 2026-11-30).
+  const starNotice = useMemo(() => [{ id: "star", badge: "Friday", title: "Like Friday?", text: "A star helps others find it.", pattern: "rays" as const, action: { label: "Star", onClick: () => (openOutside(REPO_URL), setStar(false)) } }], []);
   return (
     <div className="done-corner" ref={corner}>
       {/* A box of no height above the star: the kit's inline toaster draws up from its foot, so toasts stack over the page above the
@@ -181,7 +184,7 @@ export function DoneToasts({ activeSid }: { activeSid: string | null }) {
         <Suspense fallback={null}>
           <Notices
             className="star-ask"
-            notices={[{ id: "star", badge: "Friday", title: "Like Friday?", text: "A star helps others find it.", pattern: "rays", action: { label: "Star", onClick: () => (openOutside(REPO_URL), setStar(false)) } }]}
+            notices={starNotice}
             onDismiss={() => setTimeout(() => setStar(false), 320)}
           />
         </Suspense>

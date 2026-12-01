@@ -52,8 +52,32 @@ export function verifyFrame(secret: string, token: string | null | undefined, si
   }
 }
 
-/** What a pass reads: pictures, video and sound, which is all a page's frame may load from Friday (its img-src and media-src). */
-const MEDIA = /\.(png|jpe?g|gif|webp|svg|avif|mp4|mov|webm|m4v|mp3|wav|m4a|ogg)$/i;
+/**
+ * What a pass reads: pictures, video and sound, and the project's own stylesheets and fonts, so a mockup an agent shows (gen-ui.ts
+ * show; spec 18 phase 2) looks like the app it is for. Never a script: those come from the public CDNs or the page itself.
+ */
+const MEDIA = /\.(png|jpe?g|gif|webp|svg|avif|mp4|mov|webm|m4v|mp3|wav|m4a|ogg|css|woff2?|ttf|otf)$/i;
+/** Whether a pass may read this file: the kinds above. */
+export const frameFile = (p: string): boolean => MEDIA.test(p);
+
+/**
+ * A stylesheet served through a pass, its own references (fonts, pictures, other stylesheets) pointed back through the same
+ * pass: relative to the stylesheet, as a browser reads them, but each as `framed?t=…&path=…`, since the stylesheet's own address
+ * is the framed one. A reference outside the pass, on the web or to a data: URI is left as written.
+ */
+export function cssThroughPass(css: string, rel: string, framed: (path: string) => string): string {
+  const dir = path.posix.dirname(rel);
+  const via = (to: string) => {
+    const t = to.trim();
+    if (!t || /^(data:|https?:|\/\/|#|blob:)/i.test(t)) return null;
+    const clean = t.split(/[?#]/)[0]!;
+    const at = path.posix.normalize(t.startsWith("/") ? clean.slice(1) : path.posix.join(dir === "." ? "" : dir, clean));
+    return at.startsWith("..") ? null : framed(at);
+  };
+  return css
+    .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (m, q: string, to: string) => ((u) => (u ? `url(${q}${u}${q})` : m))(via(to)))
+    .replace(/@import\s+(["'])([^"']+)\1/gi, (m, q: string, to: string) => ((u) => (u ? `@import ${q}${u}${q}` : m))(via(to)));
+}
 
 /** Whether a path from the folder's top is one the pass reads: inside its folder (never out of it by `..`), and a picture or sound. */
 export function inFrame(dir: string, rel: string): boolean {

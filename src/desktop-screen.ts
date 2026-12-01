@@ -188,7 +188,7 @@ export function registerScreen(): void {
     acting,
     status: async () => status(),
     allow: async () => allow(),
-    onStop: (fn) => void stops.add(fn),
+    onStop: (fn) => (stops.add(fn), () => void stops.delete(fn)),
   });
 }
 

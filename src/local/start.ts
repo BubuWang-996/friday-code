@@ -15,6 +15,7 @@ import { relayBase } from "./reach.js";
 import { JoinHub } from "./join.js";
 import { Nearby } from "./nearby.js";
 import { Hosts } from "./hosts.js";
+import { keepWhatsNew } from "./whats-new-keep.js";
 import { endTools } from "../runner/spawn-cli.js";
 
 /**
@@ -275,6 +276,10 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
   const secret = kept.length >= 16 ? kept : randomBytes(32).toString("base64url");
   if (secret !== kept) writeFileSync(secretFile, secret, { mode: 0o600 });
   const [name, thisComputer] = await names;
+  // What's new after an update (whats-new-keep.ts): the release this data first ran under, kept once; data already here (its key
+  // was) ran an earlier one.
+  const whatsNew = path.join(home, "whats-new.json");
+  keepWhatsNew(whatsNew, fridayVersion(), kept.length >= 16);
 
   // Agents outside Friday reach it through a script beside the data, with a token only this person can read (outside-mcp.ts).
   const outside = { token: outsideToken(home), shim: writeOutsideShim(home) };
@@ -316,6 +321,8 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
     dataDir: path.join(home, "uploads"),
     local: { redis: kv.redis, sub: kv.sub, saves: kv.saves, user: { id: "local", name }, ...(o.atComputer ? { atComputer: o.atComputer } : {}), ...(o.restoreAfter ? { restoreAfter: o.restoreAfter } : {}), phone, outside, key, join, nearby, ...(hosts ? { hosts } : {}), models: path.join(home, "models"),
       backdrops: path.join(home, "backdrops"), // Backdrops (backdrops.ts).
+      artifacts: path.join(home, "artifacts"), // The crew's artifacts (artifacts.ts).
+      whatsNew, // What's new after an update (whats-new-keep.ts).
       // The coding tools on this computer kept up to date, a while after it starts and every six hours (tool-updates.ts).
       toolUpdates: true,
     },

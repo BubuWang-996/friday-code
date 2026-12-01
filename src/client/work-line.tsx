@@ -67,7 +67,7 @@ export function WorkLine({ step, title, since, open, onOpen }: { step: string; /
 
   const words = useHeldWords(step, awake);
 
-  if (!awake) return <span className="wl" role="status" aria-label={step} />;
+  if (!awake) return <span className="wl-line" role="status" aria-label={step} />;
   const phrase = (
     <span className="wl-slot" {...(title && title !== words ? { title } : {})}>
       <Shine key={words} className="wl-phrase">
@@ -76,7 +76,7 @@ export function WorkLine({ step, title, since, open, onOpen }: { step: string; /
     </span>
   );
   return (
-    <span className="wl" role="status">
+    <span className="wl-line" role="status">
       <span className="wl-sep" aria-hidden="true">
         ·
       </span>

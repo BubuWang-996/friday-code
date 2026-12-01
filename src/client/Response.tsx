@@ -188,10 +188,26 @@ function fridayStep(tool: string, s: (...keys: string[]) => string): Pick<Step, 
       return { mark: "·", verb: tool === "claim_files" ? "Claimed files" : "Released files" };
     case "propose_send":
       return { mark: "·", verb: "Drafted a message to send", target: s("to", "subject") };
+    // The crew's artifacts (artifacts.ts), said as what was done to which.
+    case "make_artifact":
+      return { mark: "✎", verb: s("title") ? `Made ${s("title")}` : "Made an artifact" };
+    case "edit_artifact":
+      return { mark: "✎", verb: s("artifact") ? `Changed ${s("artifact")}` : "Changed an artifact" };
+    case "read_artifact":
+      return { mark: "≡", verb: s("artifact") ? `Read ${s("artifact")}` : "Read an artifact" };
+    case "note_artifact":
+      return { mark: "✎", verb: s("artifact") ? `Left a note on ${s("artifact")}` : "Left a note" };
+    case "list_artifacts":
+      return { mark: "≡", verb: "Looked at the room's work" };
+    case "room_plan": {
+      const a = s("action");
+      return { mark: "·", verb: a === "set" ? "Set the room's plan" : a === "done" ? "Marked a step done" : a === "add" ? "Added a step to the plan" : "Cleared the room's plan", target: a === "set" ? s("goal") : a === "done" ? s("step") : a === "add" ? s("title") : "" };
+    }
     case "browser": {
       const action = s("action");
       if (action === "open") return { mark: "↗", verb: "Opened", target: hostOf(s("url")) };
-      return { mark: "↗", verb: action === "read" ? "Read a page" : action === "screenshot" ? "Looked at a page" : "Used the browser", target: "" };
+      const verb = { read: "Read a page", screenshot: "Looked at a page", click: "Clicked on a page", type: "Typed on a page", press: "Pressed a key on a page", scroll: "Scrolled a page", back: "Went back a page" }[action];
+      return { mark: "↗", verb: verb ?? "Used the browser", target: "" };
     }
     default:
       if (/task/.test(tool)) return { mark: "·", verb: "Updated the board", target: s("title", "task") };

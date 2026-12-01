@@ -79,8 +79,9 @@ export const FRAME_CSP = [
   "sandbox allow-scripts",
   "default-src 'none'",
   `script-src 'unsafe-inline' 'unsafe-eval' ${FRAME_CDNS}`,
-  `style-src 'unsafe-inline' ${FRAME_CDNS} https://fonts.googleapis.com`,
-  `font-src https://fonts.gstatic.com ${FRAME_CDNS} data:`,
+  // A page's own stylesheet and fonts through its folder pass too (work-frame.ts; spec 18 phase 2: mockups in the project's look).
+  `style-src 'unsafe-inline' 'self' ${FRAME_CDNS} https://fonts.googleapis.com`,
+  `font-src 'self' https://fonts.gstatic.com ${FRAME_CDNS} data:`,
   "img-src 'self' data: blob:",
   "media-src 'self' data: blob:",
   "connect-src 'none'",
@@ -89,3 +90,35 @@ export const FRAME_CSP = [
 ].join("; ");
 
 export const FRAME_PAGE = `<!doctype html><meta charset="utf-8"><script>if(parent!==window){var d=name;document.open();document.write(d);document.close()}</script>`;
+
+/** Where a server's own screen is drawn (MCP Apps: client/mcp-app.tsx). */
+export const APP_FRAME_PATH = "/api/app-frame";
+
+/**
+ * The policy a server's own screen is held to (MCP Apps' `_meta.ui.csp`): no origin, its scripts and styles inline or from the
+ * origins it named for its resources, and talking only to those it named for connecting. `r` and `c` are those lists, comma
+ * apart, as the page asked; anything that isn't an https or wss origin is dropped.
+ */
+export function appFrameCsp(r: string, c: string): string {
+  const list = (v: string, ws = false) =>
+    v
+      .split(",")
+      .map((x) => x.trim())
+      .filter((x) => (ws ? /^(https|wss):\/\/[a-z0-9.*-]+(:\d{1,5})?$/i : /^https:\/\/[a-z0-9.*-]+(:\d{1,5})?$/i).test(x))
+      .slice(0, 20)
+      .join(" ");
+  const res = list(r);
+  const con = list(c, true);
+  return [
+    "sandbox allow-scripts allow-forms",
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' ${res}`.trim(),
+    `style-src 'unsafe-inline' ${res}`.trim(),
+    `font-src data: ${res}`.trim(),
+    `img-src data: blob: ${res}`.trim(),
+    `media-src data: blob: ${res}`.trim(),
+    `connect-src ${con || "'none'"}`,
+    "form-action 'none'",
+    "frame-ancestors 'self'",
+  ].join("; ");
+}
