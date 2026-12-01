@@ -40,8 +40,11 @@ test("a sandbox won't start without a way to sign in, and says how; with a token
     assert.ok(!("error" in ok), JSON.stringify(ok));
     if (!("error" in ok)) {
       assert.equal(ok.envFile, sandboxEnvFile());
-      assert.equal(((await stat(ok.home)).mode & 0o777).toString(8), "700", "only this person can read the lane's home");
-      assert.equal(((await stat(ok.files)).mode & 0o777).toString(8), "700", "nor its files folder");
+      // Windows keeps who may read a folder in its ACLs, not these mode bits (Node reports 666 there), so they are asked of the rest.
+      if (process.platform !== "win32") {
+        assert.equal(((await stat(ok.home)).mode & 0o777).toString(8), "700", "only this person can read the lane's home");
+        assert.equal(((await stat(ok.files)).mode & 0o777).toString(8), "700", "nor its files folder");
+      }
       assert.ok(ok.files.startsWith(dir) && !ok.files.startsWith(tmpdir() + path.sep + "friday-system"), ok.files);
     }
     const codex = await prepareSandbox("codex", "s|main|codex");

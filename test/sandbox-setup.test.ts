@@ -39,7 +39,9 @@ test("a dev container or a Dockerfile of the folder's own is the base, and one t
     const dc = await imagePlan(s("devcontainer"), dir);
     assert.match(dc.dockerfile, /^FROM mcr\.microsoft\.com\/devcontainers\/typescript-node:22/);
     assert.match(dc.dockerfile, /apt-get/, "its own base gets git, curl and Node when it has none");
-    assert.deepEqual(devcontainerBase('{"build": {"dockerfile": "Dockerfile", "context": ".."}}', "/w/edge/.devcontainer"), { dockerfile: "/w/edge/.devcontainer/Dockerfile", context: "/w/edge" });
+    // Paths on this computer, in its own spelling (D:\w\edge on Windows).
+    const dcDir = path.resolve("/w/edge/.devcontainer");
+    assert.deepEqual(devcontainerBase('{"build": {"dockerfile": "Dockerfile", "context": ".."}}', dcDir), { dockerfile: path.join(dcDir, "Dockerfile"), context: path.dirname(dcDir) });
     await assert.rejects(imagePlan(s("dockerfile"), dir), /There's no \.friday\/sandbox\.Dockerfile/);
     await mkdir(path.join(dir, ".friday"));
     await writeFile(path.join(dir, ".friday", "sandbox.Dockerfile"), "FROM ubuntu:24.04\n");
