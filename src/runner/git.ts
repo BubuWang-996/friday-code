@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { access, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
-import { existsSync, lstatSync as fsLstatSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync as fsLstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { devNull, homedir, tmpdir } from "node:os";
 import type { GithubLook } from "../automations.js";
 import path from "node:path";
@@ -452,6 +452,28 @@ const START_EXCLUDE = [
 ];
 
 /**
+ * The home folder, a whole disk, or a folder straight under a disk's top (/Users, C:\\Users): never a project, whatever git
+ * says. A repository there takes in everything the person has, so Friday neither makes one there (startRepo) nor snapshots one
+ * (snapshotTree): a ~/.git made by mistake had every lane under home snapshot all of home at once, each holding git's whole
+ * list of untracked files, and Friday ran out of memory minutes after every launch (2026-12-02).
+ */
+const realpathOr = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+export function notAProjectFolder(dir: string): boolean {
+  const d = path.resolve(dir);
+  const top = path.parse(d).root;
+  if (d === top || path.dirname(d) === top) return true;
+  const home = path.resolve(homedir());
+  // git names the top by its real path (/private/var/… for /var/…), which a home given through a link isn't.
+  return d === home || d === realpathOr(home);
+}
+
+/**
  * A folder that isn't a git repository made into one, for an agent to get its own copy of it (Arun, 2026-10-21: "why i cannot
  * run the coding agents in a different work tree on a folder on my desktop, granted it was never pushed to github"). A
  * separate copy is a git worktree, so a project never put in git could only take a second agent read-only.
@@ -462,8 +484,7 @@ const START_EXCLUDE = [
  */
 export async function startRepo(cwd: string, who: { name: string; email?: string }): Promise<void> {
   const dir = path.resolve(cwd);
-  const home = path.resolve(homedir());
-  if (dir === home || dir === path.parse(dir).root || path.dirname(dir) === path.parse(dir).root) throw new Error("Pick a project folder for a separate copy, not your home folder or a whole disk.");
+  if (notAProjectFolder(dir)) throw new Error("Pick a project folder for a separate copy, not your home folder or a whole disk.");
   if (await repoInfo(dir)) return;
   await git(dir, ["init", "-q"]);
   // main, whatever the git's own default: the name every tool and page here expects for a new project.
@@ -1244,7 +1265,8 @@ async function globalExcludes(root: string): Promise<string> {
  * leaves out (leftOut), each by its own path. Untracked as the snapshot index `env` sees them, so nothing tracked is left out.
  */
 async function snapshotExcludes(root: string, env: Record<string, string>, file: string): Promise<void> {
-  const untracked = (await gitEnv(root, ["ls-files", "-z", "--others", "--exclude-standard"], env)).split("\0").filter(Boolean);
+  const untracked = await gitListCapped(root, ["ls-files", "-z", "--others", "--exclude-standard"], env, snapshotGuards.untrackedCap);
+  if (!untracked) throw new SnapshotSkipped(root, "too-big", `${root} has more than ${snapshotGuards.untrackedCap.toLocaleString()} untracked files, so it isn't checkpointed`);
   const sized: { path: string; size: number }[] = [];
   for (let i = 0; i < untracked.length; i += 64) {
     const batch = untracked.slice(i, i + 64);
@@ -1255,8 +1277,60 @@ async function snapshotExcludes(root: string, env: Record<string, string>, file:
   await writeFile(file, `${own}${own && !own.endsWith("\n") ? "\n" : ""}# Friday: left out of its checkpoints (big, or a picture, video or sound)\n${lines.join("\n")}\n`, "utf8");
 }
 
+/**
+ * The NUL-separated paths a git listing prints, read as they come rather than held whole: null, and the git stopped, once there
+ * are more than `cap`. `cap` 0 asks only whether there are any. A listing of a whole home folder ran to hundreds of megabytes,
+ * several at once, and every byte of each was held until it ended (2026-12-02: out of memory).
+ */
+export function gitListCapped(cwd: string, args: string[], env: Record<string, string>, cap: number): Promise<string[] | null> {
+  const call = gitCall([...LONG, ...RAW, ...args], env);
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", call.args, { cwd, windowsHide: true, env: call.env, stdio: ["ignore", "pipe", "pipe"] });
+    const out: string[] = [];
+    let rest = "";
+    let over = false;
+    let err = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      if (over) return;
+      const parts = (rest + chunk).split("\0");
+      rest = parts.pop()!;
+      for (const p of parts) if (p) out.push(p);
+      if (out.length > cap || (cap === 0 && rest)) {
+        over = true;
+        child.kill();
+      }
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (c: string) => void (err.length < 4096 && (err += c)));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (over) return resolve(null);
+      if (rest) out.push(rest);
+      if (code !== 0) return reject(new Error(err.trim() || `git ${args[0]} exited ${code}`));
+      resolve(out.length > cap ? null : out);
+    });
+  });
+}
+
+/** How many untracked files a snapshot lists before it calls the folder too big to checkpoint. Changeable for the tests. */
+export const snapshotGuards = { untrackedCap: 200_000, tooBigForMs: 10 * 60_000 };
+
+/** Why a snapshot wasn't taken: the folder isn't a project (notAProjectFolder), or has too many untracked files to list. */
+export class SnapshotSkipped extends Error {
+  constructor(readonly root: string, readonly why: "not-a-project" | "too-big", message: string) {
+    super(message);
+  }
+}
+
+/** Folders found too big to checkpoint, and when: skipped at once for a while after, and said in the log once. */
+const tooBig = new Map<string, number>();
+
 /** Snapshots being built ahead of time (see warmSnapshot), by repository: one wanted meanwhile waits and starts from it. */
 const building = new Map<string, Promise<unknown>>();
+/** The snapshot running for each repository, and the one queued behind it that everyone asking meanwhile shares. */
+const running = new Map<string, Promise<unknown>>();
+const queued = new Map<string, Promise<{ tree: string; head: string | null }>>();
 /**
  * How long a snapshot waits for one being built ahead of it before it builds its own. Short: one built ahead that is stuck or
  * starved held a turn's checkpoint, and so its tool, for the whole wait (Arun, 2026-11-29: C2 on "Getting started" for 76s,
@@ -1273,20 +1347,52 @@ const keptHead = new Map<string, string | null>();
 /**
  * The working tree as a tree object, via an index that is not the person's.
  *
- * Two at once (a checkpoint and the Files tab's diff) each work on a copy of their own and each is right; whichever
- * finishes last is the one kept.
+ * One at a time per repository (2026-12-02: a dozen lanes snapshotting one folder at once ran Friday out of memory). One asked
+ * for while another runs waits for it and then takes its own, which starts from the index that one kept, so it sees the folder
+ * as it is when asked; everyone who asks while that one waits shares it. Refused for a folder that is no project
+ * (notAProjectFolder), and for a while for one found to have too many untracked files.
  */
-async function snapshotTree(root: string): Promise<{ tree: string; head: string | null }> {
-  // Built side by side, both would hash every file, and the checkpoint would be no quicker for the head start. Not waited
-  // for without end, though: on Windows a CLI being started on the spawning thread (see spawn-cli) can take a git's output
-  // pipe with it and hold that git open for as long as it runs, and no turn should wait on that.
-  const warming = building.get(root);
-  if (warming) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const done = await Promise.race([warming.then(() => true), new Promise<boolean>((r) => (timer = setTimeout(r, WARM_WAIT_MS, false)))]);
-    clearTimeout(timer);
-    if (!done && building.get(root) === warming) building.delete(root);
-  }
+function snapshotTree(root: string): Promise<{ tree: string; head: string | null }> {
+  if (notAProjectFolder(root)) return Promise.reject(new SnapshotSkipped(root, "not-a-project", `${root} is the home folder or a whole disk, not a project folder, so it isn't checkpointed`));
+  const big = tooBig.get(root);
+  if (big !== undefined && Date.now() - big < snapshotGuards.tooBigForMs) return Promise.reject(new SnapshotSkipped(root, "too-big", `${root} has too many untracked files to checkpoint`));
+  const waiting = queued.get(root);
+  if (waiting) return waiting;
+  const ahead = running.get(root);
+  // Read inside the body below, which awaits first, by when it is set.
+  let p!: Promise<{ tree: string; head: string | null }>;
+  p = (async () => {
+    if (ahead) {
+      // Not waited for without end when it is one built ahead of time: on Windows a CLI being started on the spawning thread
+      // (see spawn-cli) can take a git's output pipe with it and hold that git open for as long as it runs, and no turn
+      // should wait on that.
+      if (building.get(root) === ahead) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = await Promise.race([ahead.then(() => true, () => true), new Promise<boolean>((r) => (timer = setTimeout(r, WARM_WAIT_MS, false)))]);
+        clearTimeout(timer);
+        if (!done && building.get(root) === ahead) building.delete(root);
+      } else await ahead.catch(() => {});
+    } else await Promise.resolve();
+    if (queued.get(root) === p) queued.delete(root);
+    running.set(root, p);
+    try {
+      return await buildSnapshot(root);
+    } catch (e) {
+      if (e instanceof SnapshotSkipped && e.why === "too-big") {
+        if (!tooBig.has(root)) console.warn(`[snapshot] ${e.message}`);
+        tooBig.set(root, Date.now());
+      }
+      throw e;
+    } finally {
+      if (running.get(root) === p) running.delete(root);
+    }
+  })();
+  if (ahead) queued.set(root, p);
+  else running.set(root, p);
+  return p;
+}
+
+async function buildSnapshot(root: string): Promise<{ tree: string; head: string | null }> {
   const kept = keptIndex(root);
   await mkdir(path.dirname(kept), { recursive: true });
   const index = `${kept}-${randomUUID().slice(0, 8)}`;
@@ -1342,7 +1448,7 @@ async function warmTree(root: string, kept: string, index: string): Promise<stri
   if (!listed) return null;
   const [same, nothingNew] = await Promise.all([
     gitEnv(root, ["diff-files", "--quiet"], env).then(() => true, () => false),
-    gitEnv(root, [...listed, "ls-files", "-z", "--others", "--exclude-standard"], env).then((s) => s === "", () => false),
+    gitListCapped(root, [...listed, "ls-files", "-z", "--others", "--exclude-standard"], env, 0).then((l) => !!l && l.length === 0, () => false),
   ]);
   return same && nothingNew ? (await gitEnv(root, ["write-tree"], env)).trim() || null : null;
 }
@@ -1384,11 +1490,18 @@ async function inTree(root: string, sha: string, files: string[]): Promise<Set<s
   return out;
 }
 
-/** Save the folder as it is now. Returns the checkpoint's id, or null outside a git repository. */
+/** Save the folder as it is now. Returns the checkpoint's id, or null outside a git repository or where none is taken (SnapshotSkipped). */
 export async function checkpoint(cwd: string, label: string): Promise<string | null> {
   const root = await toplevel(cwd).catch(() => null);
   if (!root) return null;
-  const { tree, head } = await snapshotTree(root);
+  // The home folder or a disk (notAProjectFolder), or a folder with too many untracked files to list: no checkpoint, as outside
+  // a repository.
+  const snap = await snapshotTree(root).catch((e) => {
+    if (e instanceof SnapshotSkipped) return null;
+    throw e;
+  });
+  if (!snap) return null;
+  const { tree, head } = snap;
   const sha = (await gitEnv(root, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", `friday checkpoint: ${label}`.slice(0, 200)], FRIDAY_IDENT)).trim();
   await git(root, ["update-ref", `refs/friday/checkpoints/${sha}`, sha]);
   return sha;
@@ -1405,9 +1518,11 @@ export async function checkpoint(cwd: string, label: string): Promise<string | n
  * under the same name and waits for it, rather than hashing everything beside it.
  */
 export async function warmSnapshot(root: string): Promise<void> {
-  const p = snapshotTree(root).catch(() => {});
+  // The very promise snapshotTree runs under, so one asked for meanwhile knows it for one built ahead (and waits only briefly).
+  // Nothing for a folder that is no project, or too big (SnapshotSkipped): a checkpoint there is skipped too.
+  const p = snapshotTree(root);
   building.set(root, p);
-  await p;
+  await p.catch(() => {});
   if (building.get(root) === p) building.delete(root);
 }
 

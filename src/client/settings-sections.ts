@@ -146,6 +146,16 @@ export const SECTIONS: SectionDef[] = [
   },
 
   // ── Connections: the services Friday works with ──
+  // Friday for Chrome (ChromeSettings.tsx, chrome-link.ts): your own Chrome, where crew mates work alongside you. This computer's
+  // Friday only (Settings.tsx hides it elsewhere). In the open-source edition since v0.4.10.
+  {
+    id: "chrome",
+    label: "Chrome",
+    group: "Connections",
+    icon: "globe",
+    blurb: "Your crew mates in your own Chrome: ask about a page, share a tab for them to work in, take it back any time.",
+    keywords: "chrome browser extension side panel tab share take back pair code load unpacked crew mate web page selection",
+  },
   {
     id: "github",
     label: "GitHub",

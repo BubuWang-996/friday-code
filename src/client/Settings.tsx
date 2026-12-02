@@ -26,6 +26,7 @@ import {
 } from "./SettingsPrefs.js";
 import { CodingToolsSection, ComputerSection } from "./SettingsComputer.js";
 import { ProofClipsSettings } from "./ProofClipsSettings.js";
+import { ChromeSettings } from "./ChromeSettings.js";
 import { EditorSettings } from "./ide/VsCodeSettings.js";
 import { BackdropSection } from "./SettingsBackdrop.js";
 import type { WorkspaceUsage } from "./workspace-types.js";
@@ -270,6 +271,7 @@ export function SettingsPage({
             {current.id === "computer" && <ComputerSection identity={identity} />}
             {current.id === "other-computers" && <ComputerSection identity={identity} part="others" />}
             {current.id === "github" && <ComputerSection identity={identity} part="github" />}
+            {current.id === "chrome" && <ChromeSettings />}
             {current.id === "permissions" && <ComputerSection identity={identity} part="permissions" />}
             {current.id === "coding-tools" && (
               <div className="flex flex-col gap-5">

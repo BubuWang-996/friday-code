@@ -7867,6 +7867,9 @@ img.set-mark { border-color: transparent; }
 .lg-head b { font-weight: 600; }
 .lg-head svg { display: block; flex: none; }
 .lg-plan { margin-left: auto; font-size: 12px; color: var(--text-muted); }
+/* Who it is signed in as, under its name (Arun, 2026-12-02: "also add account email here too"). */
+.lg-who { margin: -4px 2px 9px 23px; font-size: 12px; line-height: 16px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-who.bare { margin-left: 2px; }
 .lg-row + .lg-row { margin-top: 14px; }
 /* Label and use on one line each, never broken mid-word; when a long label ("Cursor models") and the reset don't both fit, the reset drops under, still on the right. */
 .lg-line { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 6px; }
@@ -15852,3 +15855,8 @@ html.reduce-motion .sbx-spin { animation: none; }
 .sbs-size { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .sbs-size > span { flex: 1; }
 .sbs-foot-note { margin-right: auto; color: var(--text-muted); font-size: 12px; }
+
+/* On Windows and Linux the window's own buttons (—, □, ×) sit over the top 40px of the page's right side and always draw above it,
+   so a sheet from the right starts under that band: they covered the MCP drawer's Connected badge and its close button (a tester on
+   Windows 11, friday-code#26, 2026-12-02). The Mac's buttons are on the left. */
+html.desktop:not(.desktop-mac) [data-slot="sheet-content"][class*="slide-in-from-right"] { top: calc(var(--band, 40px) + 4px) !important; height: auto !important; }

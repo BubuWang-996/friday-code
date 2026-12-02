@@ -70,3 +70,14 @@ test("a board task it took and never finished keeps it going, and the nudge says
   assert.match(note, /When you finish, post_update one line/, "with other agents here, it posts once when it finishes");
   assert.doesNotMatch(note, /check_messages/, "no polling for messages: they reach it while it works");
 });
+
+test("a report of partly done with nothing holding the rest keeps going; one that names what it waits on doesn't (Arun, 2026-12-01)", () => {
+  const [s, e] = at([tool, said("Status: partly done.\nResult: r/opensource and r/SideProject are in the table.\nEvidence: artifact v7.\nUnblock: nothing.")]);
+  assert.match(keepGoingNote(s, e, MAIN_LANE) ?? "", /you said the task is only partly done/);
+  for (const t of ["Status: partly done, waiting on the team and your yes.", "Status: partly done. Blocked on the sidebar wording.", "**Status:** in progress. Post 3 waits for your go-ahead on its propose_send card."]) {
+    const [w, ew] = at([tool, said(t)]);
+    assert.equal(keepGoingNote(w, ew, MAIN_LANE), null, t);
+  }
+  const [d, ed] = at([tool, said("Status: done.\nResult: the table is in.")]);
+  assert.equal(keepGoingNote(d, ed, MAIN_LANE), null);
+});

@@ -10,7 +10,7 @@ import { leadBrief, meshListing, newNotes, type AgentMesh } from "../agent-mesh.
 import { backNote } from "../limit-handoff.js";
 import { keepGoingNote } from "../keep-going.js";
 import { runnableQueue } from "../held.js";
-import { limitHit } from "../limit-reset.js";
+import { limitHit, planLimitHit } from "../limit-reset.js";
 import { fitModels, routable, routeTool, stickyPick, taskTier, type ToolWindow } from "../routing.js";
 import { burn, signInOf } from "../forecast.js";
 import { taskKind } from "../strengths.js";
@@ -27,7 +27,7 @@ import { accessCommand, type SessionCore } from "../session/core.js";
 import { CUT_OFF_CHECK, cutOffBefore, handoffBrief } from "../handoff.js";
 import { startCheckpoint } from "../rewind.js";
 import { shellSeconds } from "../runner/repo-read.js";
-import { BROWSER_NOTE, TEAM_CODE_NOTE, teamWorkNote, taskMode, WORK_NOTE, type TaskMode } from "./work.js";
+import { BROWSER_NOTE, CREW_BROWSER_NOTE, TEAM_CODE_NOTE, teamWorkNote, taskMode, WORK_NOTE, type TaskMode } from "./work.js";
 import { capReason, modeLine } from "./mode-note.js";
 import { envNamesOnly } from "../runner/git.js";
 import type { AppendGuard, SessionStore } from "../session/store.js";
@@ -110,10 +110,11 @@ export const OWED_HEAD = "[Friday] Before you finish:";
  * the coding session or even the agents like it will work in order of what was said to be worked on and nothing gets skipped"):
  * the queue up to its second message from a person, with the other agents' and Friday's messages around the first. Several of a
  * person's tasks in one turn were one prompt the tool took as one job, did part of, and the rest was marked delivered and gone.
+ * Work another agent handed over (assign_task, a board task) counts as a task too, each with a turn and a report of its own.
  */
 export function oneTaskAhead(events: readonly SessionEvent[], queue: readonly number[]): number[] {
   const bySeq = new Map(events.map((e) => [e.seq, e]));
-  const task = (q: number) => ((e) => e?.actor.kind === "human" && e.body.type === "instruction" && !e.body.approval)(bySeq.get(q));
+  const task = (q: number) => ((e) => e?.body.type === "instruction" && ((e.actor.kind === "human" && !e.body.approval) || handedWork(e.body)))(bySeq.get(q));
   const second = queue.findIndex((q, i) => task(q) && queue.slice(0, i).some(task));
   return second < 0 ? [...queue] : queue.slice(0, second);
 }
@@ -123,7 +124,7 @@ export function oneTaskAhead(events: readonly SessionEvent[], queue: readonly nu
  * what a Stop or an error puts back in the queue, in their order, so none is lost with the turn it was slipped into. One the tool
  * couldn't take (put back at once) isn't owed: it waits in the queue already.
  */
-export function steeredOwed(events: readonly SessionEvent[], lane: string): number[] {
+export function steeredOwed(events: readonly SessionEvent[], lane: string, agents = false): number[] {
   const mine = events.filter((e) => (e.lane ?? MAIN_LANE) === lane);
   const start = mine.findLastIndex((e) => e.body.type === "run.started");
   if (start < 0) return [];
@@ -135,7 +136,10 @@ export function steeredOwed(events: readonly SessionEvent[], lane: string): numb
     if (j <= checked || e.body.type !== "instructions.delivered" || !e.body.steer) return;
     for (const q of e.body.seqs) {
       const m = bySeq.get(q);
-      if (m?.actor.kind !== "human" || m.body.type !== "instruction" || m.body.approval) continue;
+      // Another agent's message too, when the turn it was slipped into failed or was stopped (agents): it was lost with the turn, and
+      // a teammate's question went unanswered (crew review, 2026-12-01). Never Friday's own notes or a carry-on.
+      const fromAgent = agents && m?.actor.kind === "agent" && m.actor.name !== "Friday" && m.body.type === "instruction" && !!m.body.mesh && !m.body.keepGoing;
+      if ((m?.actor.kind !== "human" && !fromAgent) || m?.body.type !== "instruction" || m.body.approval) continue;
       if (run.slice(j + 1).some((x) => x.body.type === "instructions.requeued" && x.body.seqs.includes(q))) continue;
       if (!out.includes(q)) out.push(q);
     }
@@ -159,8 +163,15 @@ export function owedNote(events: readonly SessionEvent[], seqs: readonly number[
  * (ownTurn), whose answer is read from that turn (2026-10-27 audit).
  */
 function steerable(b: Extract<EventBody, { type: "instruction" }>): boolean {
-  return !b.interrupt && !b.approval && !b.keepGoing && !b.ownTurn && !b.attachments?.length && !b.replaces && !b.handoff && !/^\/[\w:.-]+(\s|$)/.test(b.text.trim());
+  return !b.interrupt && !b.approval && !b.keepGoing && !b.ownTurn && !b.attachments?.length && !b.replaces && !b.handoff && !handedWork(b) && !/^\/[\w:.-]+(\s|$)/.test(b.text.trim());
 }
+
+/**
+ * Work handed over by another agent (assign_task, a board task or its review): a turn of its own, never slipped into the one under
+ * way, and never sharing a turn with other work, so its report is its own (crew review, 2026-12-01: one given to a busy mate went
+ * into the task it was on, and two queued got one answer).
+ */
+const handedWork = (b: Extract<EventBody, { type: "instruction" }>): boolean => !!b.mesh && (b.mesh.kind === "task" || !!b.mesh.board);
 
 /**
  * How far a turn carrying anyone else's message may go on the host's computer (Security R2, R3): a teammate's, a
@@ -937,6 +948,7 @@ export class EngineHub {
     if (host.work) attached.work = true;
     // A crew mate's apps, so the CLI kept warm for its first turn is started with only those (mate-apps.ts).
     if (host.mateApps) attached.apps = host.mateApps;
+    if (host.mateCrew) attached.crew = true;
     // Told that this server acknowledges turn ends, so the runner keeps each until it is (an older server never says so).
     if (host.acks) attached.acks = true;
     host.sendRaw(attached);
@@ -1022,6 +1034,10 @@ class LaneHost {
   private inFlight: number[] | null = null;
   /** Its turn's instructions were put back: the run is left going for the runner that comes back, not ended with an error. */
   private requeued = false;
+  /** Friday quit with this lane's turn under way, its instructions put back: the run's end is written as cut off (close). */
+  private cutByShutdown = false;
+  /** Why Friday ended the turn under way for going too long with nothing to show (run.stuck): its end is that error. */
+  private stuckWhy: string | null = null;
   /** Its tool's /compact failed on this connection (an older version, say): not tried again before every turn. */
   private compactFailed = false;
   /** Approvals the tool is waiting on in the turn now running (see `engine.approval`'s `live`): their answers go straight to it. */
@@ -1092,7 +1108,10 @@ class LaneHost {
     // started on the lane since (its backup, or its own once the limit lifted) isn't the one that ran out.
     const end = events.findLast((e) => (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "run.ended");
     if (end?.body.type !== "run.ended" || end.body.outcome !== "error") return false;
-    const until = limitHit(end.body.error, end.ts)?.resetsAt;
+    const hit = limitHit(end.body.error, end.ts);
+    // A plan's allowance spent with no time said: waits the hour its resume is set for, rather than each message from the others
+    // waking it to fail at once (crew review, 2026-12-01). A passing per-minute limit is still tried.
+    const until = hit?.resetsAt ?? (hit && planLimitHit(end.body.error, end.ts) ? end.ts + 60 * 60_000 : null);
     if (!until || until <= Date.now()) return false;
     return !events.some((e) => e.seq > end.seq && (e.lane ?? MAIN_LANE) === this.lane && e.body.type === "engine.attached");
   }
@@ -1266,6 +1285,10 @@ class LaneHost {
     // mid-turn, so an interrupt stops the turn and the next one carries it.
     let why = "";
     if (b.type === "run.pause") why = `${ev.actor.name} stopped this task`;
+    else if (b.type === "run.stuck" && this.turn) {
+      why = `It went ${b.minutes} minutes with nothing to show for it, so Friday ended the turn; it is tried again in a couple of minutes.`;
+      this.stuckWhy = why;
+    }
     else if (b.type === "run.cancel") why = `${ev.actor.name} cancelled the run`;
     else if (b.type === "run.interrupt") why = `${ev.actor.name} delivered queued instructions now`;
     else if (b.type === "instruction" && b.interrupt) why = `${ev.actor.name} interrupted with a new instruction`;
@@ -1722,18 +1745,23 @@ class LaneHost {
         await new Promise<void>((r) => void setTimeout(r, 4000 * (i + 1)).unref?.());
         end = await this.runTurn(prompt, [...(attachments ?? [])], note, approval && { ...approval, ...asked }, command, model, effort, cap, this.owesCheckpoint, false, turnId);
       }
+      // Ended by Friday for going too long with nothing to show (run.stuck): an error, which the crew's retry tries again later.
+      if (this.stuckWhy) {
+        end = { outcome: "error", error: this.stuckWhy };
+        this.stuckWhy = null;
+      }
       this.inFlight = null;
       if (end.outcome === "error" && this.requeued) return;
       // Stopped or failed: what a person slipped into it goes back in the queue, in its order, rather than with the turn. After a
       // Stop it waits there, the run paused, for the person to carry on or take it back; after an error it is the next turn.
       // Stopped for a message sent to cut in (the run goes on): the check at the run's end asks after them instead.
       if (end.outcome === "error" || (end.outcome === "stopped" && runOf(await this.store.state(this.sid), this.lane).status !== "running")) {
-        const owed = steeredOwed(await this.store.events(this.sid), this.lane);
+        const owed = steeredOwed(await this.store.events(this.sid), this.lane, true);
         if (owed.length) await this.append({ type: "instructions.requeued", seqs: owed }).catch((e) => console.error("[engine] requeue:", e));
       }
       if (end.outcome === "error") {
         // No checkpoint here: a run that failed has often lost its machine, and its undo can put back everything as before.
-        await this.append({ type: "run.ended", outcome: "error", error: (end.error ?? "The coding agent failed.").slice(0, 2000) });
+        await this.append({ type: "run.ended", outcome: "error", error: (end.error ?? "The coding agent failed.").slice(0, 2000), ...(this.cutByShutdown ? { cut: true as const } : {}) });
         return;
       }
       // "stopped" and "done" both go round again: the log says what's next —
@@ -1785,6 +1813,8 @@ class LaneHost {
   work = false;
   /** A crew mate's apps (MateNote.apps), as its note said when last made: sent with each turn to the runner. Undefined: every app. */
   mateApps: MateApps | undefined;
+  /** A crew mate in the Crew room or a room: its Claude Code started without Claude in Chrome (it has Friday's chrome tool). */
+  mateCrew = false;
 
   /**
    * Conversations this session continues that this CLI is not the one
@@ -1820,13 +1850,15 @@ class LaneHost {
     // Only in the open-source edition: anywhere else a session's Work flag starts nothing (no auto mode, no browser, no network).
     this.work = !!state.options.work && localEdition();
     if (this.work) system = [system, "", WORK_NOTE].join("\n");
-    if (process.env.FRIDAY_MINE === "1") system = [system, "", BROWSER_NOTE].join("\n");
     // A teammate: who it is, its role, its folder and how the team works (teammates.ts), the same turn after turn; what changes
     // (its rooms, its memory since, being away) leads the turn's prompt instead (preambleNow).
     // Or a crew mate brought into a coding session as one of its lanes (crew-code.ts; Code and Crew, connected): never its main lane.
     const mate = state.options.team || this.lane !== MAIN_LANE ? await this.teammate?.().catch(() => null) : null;
+    // A crew mate in the Crew room or a room has the person's Chrome through Friday's own chrome tool; anyone else, Claude in Chrome.
+    if (process.env.FRIDAY_MINE === "1") system = [system, "", mate && state.options.team ? CREW_BROWSER_NOTE : BROWSER_NOTE].join("\n");
     this.matePreamble = mate?.preamble ?? [];
     this.mateApps = mate?.apps;
+    this.mateCrew = !!mate && !!state.options.team;
     if (mate) system = [system, "", mate.note].join("\n");
     if (!agent?.instructions?.trim()) return system;
     return [system, "", `You are working as the agent "${agent.name}". Follow its instructions for everything you do in this session:`, agent.instructions.trim()].join("\n");
@@ -1843,9 +1875,11 @@ class LaneHost {
       this.turn = { id, resolve };
       this.draft = "";
       this.stopSent = false;
+      this.stuckWhy = null;
       const msg: Record<string, unknown> = { kind: "turn", id, prompt, system, attachments, ...(approval ? { approval } : {}), ...(command ? { command } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(mode ? { mode } : {}), ...(checkpoint ? { checkpoint: true } : {}), ...(again ? { again: true } : {}) };
       if (this.work || (this.turnWork && command === undefined)) msg.work = true;
       if (this.mateApps) msg.apps = this.mateApps;
+      if (this.mateCrew) msg.crew = true;
       this.sendRaw(msg);
     });
   }
@@ -2224,6 +2258,10 @@ class LaneHost {
       const turn = this.turn && !this.compacting ? { turn: this.turn.id } : {};
       await this.append({ type: "instructions.requeued", seqs: cut, ...turn }).catch((e) => console.error("[engine] requeue:", e));
       this.requeued = reason !== "shutdown";
+      // Friday quitting with a turn under way: its end is written, as cut off and carried on at the next start, never a failure of
+      // the work, which made a board task "stopped on an error" while its put-back turn ran again after the restart (crew review,
+      // 2026-12-01).
+      if (reason === "shutdown") this.cutByShutdown = true;
     }
     // A stopped turn that was slow to say so ends as stopped, not as an error that would mark the run cut off again.
     if (stoppedByPerson) this.turn?.resolve({ outcome: "stopped" });

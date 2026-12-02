@@ -76,6 +76,15 @@ const GO_ON = /\b(shall i|should i|do you want me to|would you like me to|want m
 const NOT_MINE = /\b(deploy|push|send|post|publish|merge|delete|remove|drop|pay|purchase|release|email|message)\b/i;
 export const asksToGoOn = (text: string): boolean => GO_ON.test(text) && !NOT_MINE.test(text.slice(-200));
 
+/**
+ * A report that says the work is only partly done, with nothing it waits on (Arun, 2026-12-01: "fully autonomous and follow through
+ * with their tasks"): "Status: partly done" and a list of what's left, its turn over. One that names what holds it (blocked,
+ * waiting on someone, a go-ahead) is left: Friday wakes it when that comes.
+ */
+const PARTLY = /\bstatus\W{0,3}\s*(partly|partially|partial|in progress|started|not (yet )?(done|finished))\b/i;
+const WAITS = /\b(blocked|waiting (on|for)|waits? (on|for)|on hold|need(s|ed)? (your|you|the person|a person|an? (answer|yes|go-?ahead|decision))|until (you|the person)|wake_me_when|propose_send|go-?ahead|approval|once (you|the person|they|he|she) (say|answer|reply|give|click|approve))\b/i;
+export const saysPartly = (text: string): boolean => PARTLY.test(text) && !WAITS.test(text);
+
 /** How the agents stay in touch while they work, said with every nudge to carry on. */
 // Not "check messages between steps": messages reach a working agent anyway, and every check is another full read of its
 // conversation (Arun, 2026-10-31: "i am burning through my claude code usage pretty fast").
@@ -114,6 +123,7 @@ export function keepGoingNote(state: SessionState, events: SessionEvent[], lane:
   const left = unfinishedPlan(events, lane, run.sinceSeq);
   if (left) why.push(`your plan still has ${left} step${left === 1 ? "" : "s"} open`);
   else if (announcesAction(text)) why.push("you said what you would do next, but the turn ended before you did it");
+  else if (saysPartly(text)) why.push("you said the task is only partly done, and nothing is holding the rest");
   const task = state.board?.tasks.find((t) => t.status === "claimed" && t.lane === lane && inRun.some((e) => e.body.type === "board.claimed" && e.body.id === t.id));
   if (task) why.push(`the board task "${task.title}" isn't finished (finish_task says it is done, or blocked)`);
   if (!why.length) return null;

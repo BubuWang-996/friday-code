@@ -185,8 +185,12 @@ export interface SessionState {
   inFlight?: Record<string, string[]>;
   /** When each lane's last turn finished well, by seq: an idle agent that has done something, not one that never ran. */
   finished?: Record<string, number>;
+  /** When each lane's work was last handed to another agent (an instruction with `handoff`), by seq: its stop is no one's to pick up. */
+  handedOn?: Record<string, number>;
   /** Each lane whose last turn somebody stopped (run.pause), by seq, until its next turn starts: "stopped", not "done". */
   stopped?: Record<string, number>;
+  /** A stop Friday made after the person said no three times in a row (run.pause refused), by lane: its seq and the last thing refused. */
+  refusedStop?: Record<string, { seq: number; item: string }>;
   /** Each lane whose conversation a person deleted (lane.cleared), by that event's seq: what came before it is gone from view. */
   cleared?: Record<string, number>;
   /** Agents to wake when what they wait on happens (wake.set), until it does (wake.fired) or they're called off. */
@@ -741,7 +745,7 @@ export function driverOf(s: SessionState, lane: string): { id: string; name: str
   return lane === MAIN_LANE ? s.driver : (s.laneDrivers[lane] ?? null);
 }
 
-export type OpenQuestion = { seq: number; lane: string; question: string; detail?: string; options?: string[]; recommended?: string; to: string; toName: string };
+export type OpenQuestion = { seq: number; lane: string; question: string; detail?: string; options?: string[]; recommended?: string; to: string; toName: string; /** The message that answers it (a person's words, or Friday's "nobody will answer that"), once one came: the question goes as that is read. */ answer?: number };
 
 /** The agents' questions waiting on this person, oldest first. */
 export function questionsTo(s: SessionState, userId: string): OpenQuestion[] {
@@ -971,6 +975,12 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
       // A person writing to the agent has taken it from there: a wake Friday set by itself is no longer its next step.
       if (ev.actor.kind === "human") for (const w of Object.values(s.wakes ?? {})) if (w.lane === lane && w.auto) delete s.wakes![w.id];
       noteUpload(s, b.attachments);
+      // What answers the question it asked: a person's words, or Friday's "nobody will answer that, decide it yourself" (Away, a room
+      // on its own). Not another agent's message, a routine or a carry-on, which used to clear it as they were read (crew review,
+      // 2026-12-01).
+      const q = s.openQuestions[lane];
+      if (q && q.answer === undefined && ev.seq > q.seq && !b.approval && (ev.actor.kind === "human" || /\bnobody will answer that\b/i.test(b.text))) q.answer = ev.seq;
+      if (b.handoff?.fromLane) (s.handedOn ??= {})[b.handoff.fromLane] = ev.seq;
       // An edit takes the place of the message it replaces, which is taken back; anything else joins the end of the queue.
       const queue = lane === MAIN_LANE ? s.pendingInstructions : (s.lanePending[lane] ??= []);
       const at = b.replaces !== undefined ? queue.indexOf(b.replaces) : -1;
@@ -1390,6 +1400,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "run.pause":
       setRun("idle");
       (s.stopped ??= {})[lane] = ev.seq;
+      if (b.refused !== undefined) (s.refusedStop ??= {})[lane] = { seq: ev.seq, item: b.refused };
       delete s.openQuestions[lane];
       if (s.approvals[lane]?.live) delete s.approvals[lane];
       break;
@@ -1407,6 +1418,7 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "run.started":
       setRun("running");
       if (s.stopped?.[lane] !== undefined) delete s.stopped[lane];
+      if (s.refusedStop?.[lane]) delete s.refusedStop[lane];
       delete s.asks[lane];
       // What started it is being read: out of the queue, as the page has it (client deliveredIn), even where its delivery is a
       // separate event or none came (a log written by hand, a runner cut off between the two).
@@ -1441,7 +1453,8 @@ export function apply(s: SessionState, ev: SessionEvent): SessionState {
     case "instructions.delivered":
       if (lane === MAIN_LANE) s.pendingInstructions = s.pendingInstructions.filter((q) => !b.seqs.includes(q));
       else s.lanePending[lane] = (s.lanePending[lane] ?? []).filter((q) => !b.seqs.includes(q));
-      delete s.openQuestions[lane];
+      // Its question goes once what answers it is read; anything else read meanwhile leaves it asked.
+      if (s.openQuestions[lane]?.answer !== undefined && b.seqs.includes(s.openQuestions[lane]!.answer!)) delete s.openQuestions[lane];
       break;
     case "instructions.requeued": {
       // Back at the front, in their order: they were first when they were delivered. Not one taken back since, nor one already waiting.

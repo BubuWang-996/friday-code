@@ -32,7 +32,7 @@ import { engineName, liveMachine, MAIN_LANE, type ActorRef, type EventBody, type
  * Who should carry on the limited run on `lane`, best first, each with why. `owner`: whose work it is, when that is known
  * better than from the lane (a queued message moved ahead of the limit, limit-ahead.ts: whoever sent it).
  */
-export function limitTargets(state: SessionState, events: SessionEvent[], lane: string, now = Date.now(), owner?: string): { id: string; why: string }[] {
+export function limitTargets(state: SessionState, events: SessionEvent[], lane: string, now = Date.now(), owner?: string, /** A crew's room: each mate works in a folder of its own, so any of them may take it. */ anyFolder = false): { id: string; why: string }[] {
   const from = state.engines[lane];
   if (!from?.tool) return [];
   // Whose work this is: the person the limited lane was working for (its host's, on a plan of its own).
@@ -51,7 +51,7 @@ export function limitTargets(state: SessionState, events: SessionEvent[], lane: 
       if (!e.online) continue;
       if (e.tool === from.tool) continue;
       if (ownPlan(e) && e.hostId !== owner) continue;
-      if (!(rootOf(e) === rootOf(from) || (!!e.repo && e.repo === from.repo))) continue;
+      if (!anyFolder && !(rootOf(e) === rootOf(from) || (!!e.repo && e.repo === from.repo))) continue;
     } else if (!liveMachine(state, id)) continue;
     if (limited.has(id) || (e?.tool && outOfUsageAnywhere(e, now))) continue;
     const busy = runOf(state, id).status !== "idle";

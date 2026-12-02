@@ -393,14 +393,14 @@ export function RoomProfile({ identity, state, events, send, notify }: { identit
   type Row = { key: string; label: string; icon: React.ReactNode; now?: string; n?: number; onClick: () => void };
   // A room's project (room-project.ts) is a crew's own, on this computer: not a hosted team's.
   let withProject = true;
+  // Results, Run on its own and Away and pause are off the room's list (Arun, 2026-12-01: "most of these we can get rid of.... like
+  // results, run on its own, away and pause"): a mate's results are in the chat and Work, and away and pause stay in the crew's own
+  // controls.
   const rows: Row[] = [
     ...(tasks.length ? [{ key: "board", label: "Board", icon: <KanbanSquareIcon />, now: `${open} open of ${tasks.length}`, n: open, onClick: () => setBoard(true) }] : []),
     ...(threads.length ? [{ key: "threads", label: "Threads", icon: <MessagesSquareIcon />, now: `${threads.length}`, n: threads.filter((x) => x.state === "answering").length, onClick: () => setPage("threads") }] : []),
     { key: "send", label: "Send its work", icon: <SendIcon />, onClick: () => setPage("send") },
     { key: "spend", label: "Spend", icon: <ChartColumnIcon />, onClick: () => setPage("spend") },
-    { key: "results", label: "Results", icon: <PackageIcon />, now: results.handed.length + results.count ? `${results.handed.length + results.count}` : "Nothing yet", onClick: () => setPage("results") },
-    { key: "run", label: "Run on its own", icon: <InfinityIcon />, now: selfRun ? "On" : "Off", onClick: () => setPage("run") },
-    { key: "away", label: "Away and pause", icon: paused ? <CirclePauseIcon /> : <MoonIcon />, now: away ? `Away until ${untilOf(away.until!)}` : paused ? "Paused" : "Here", onClick: () => setPage("away") },
     { key: "skills", label: "Skills", icon: <ListChecksIcon />, ...(waiting ? { now: `${waiting} to keep or drop`, n: waiting } : {}), onClick: () => setSkills(true) },
     { key: "workflows", label: "Workflows", icon: <WorkflowIcon />, onClick: () => openWorkflows() },
   ];

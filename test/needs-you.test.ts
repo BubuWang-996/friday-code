@@ -354,3 +354,31 @@ test("a project Captain's question is on the queue (spec 14, P3): answered in yo
   assert.ok((await q.answer(ME, "w1", n.id, "away")).ok);
   assert.deepEqual(said, [["mgr_abc", 1_700, "Card, always"], ["mgr_abc", 1_700, null]]);
 });
+
+test("a mate stopped after three of your no's is in Needs you, with what it was refused and Carry on without it (crew review, 2026-12-01)", async () => {
+  const { project } = await import("../src/session/projection.js");
+  const human = { id: ME.id, name: ME.name, kind: "human" as const };
+  const friday = { id: "friday", name: "Friday", kind: "system" as const };
+  const tool = { id: "engine", name: "Claude Code", kind: "agent" as const };
+  const rows = [
+    { actor: human, body: { type: "session.created", title: "t", ownerId: ME.id, ownerName: ME.name } },
+    { actor: human, body: { type: "instruction", text: "Post the three drafts", interrupt: false } },
+    { actor: tool, body: { type: "run.started", causedBy: 2 } },
+    { actor: friday, body: { type: "run.pause", refused: "Click “Post” on www.reddit.com in Chrome" } },
+  ].map((e, i) => ({ seq: i + 1, ts: NOW - 1000 + i, ...e })) as SessionEvent[];
+  const s = project("s1", rows);
+  assert.deepEqual(s.refusedStop?.main, { seq: 4, item: "Click “Post” on www.reddit.com in Chrome" });
+  const found = needsIn({ ...s, driver: { id: ME.id, name: ME.name } } as SessionState, rows, ME.id, NOW);
+  const f = found.find((x) => x.need.kind === "stopped");
+  assert.equal(f?.need.text, "Stopped after you said no three times in a row · last: `Click “Post” on www.reddit.com in Chrome`");
+  assert.deepEqual(f?.need.choices, [{ label: "Carry on without it", value: "Carry on with the rest of the task, without what I said no to." }]);
+  assert.equal(f?.need.free, true, "or your own words on how to go on");
+  assert.deepEqual(f?.act, { do: "say", sid: "s1", lane: "main" });
+  // A person's own Stop isn't one: no refusal said.
+  const mine = project("s1", [...rows.slice(0, 3), { seq: 4, ts: NOW, actor: human, body: { type: "run.pause" } } as SessionEvent]);
+  assert.equal(mine.refusedStop, undefined);
+  // Going again clears it.
+  const again = project("s1", [...rows, { seq: 5, ts: NOW, actor: tool, body: { type: "run.started", causedBy: 2 } } as SessionEvent]);
+  assert.equal(again.refusedStop?.main, undefined);
+  assert.ok(!needsIn({ ...again, driver: { id: ME.id, name: ME.name } } as SessionState, rows, ME.id, NOW).some((x) => /said no three times/.test(x.need.text)));
+});

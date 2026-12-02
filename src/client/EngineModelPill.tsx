@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ENGINE_MODEL_INFO, ENGINE_NAMES, type EngineModelInfo, type EngineTool } from "../types.js";
+import { ENGINE_MODEL_INFO, ENGINE_NAMES, ungated, type EngineModelInfo, type EngineTool } from "../types.js";
 import { EngineMark } from "./BrandMarks.js";
 import { hostApi } from "./local.js";
+import { useGates } from "./model-gates.js";
 import type { Identity } from "./storage.js";
 import { InlineEdit, MenuButton, type MenuItem } from "./ui.js";
 
@@ -33,6 +34,8 @@ const LISTED: readonly EngineTool[] = ["claude", "codex", "amp"];
 /** A CLI's models: its short list at once, and for Cursor and the ACP tools, whatever this computer says once it answers. */
 export function useEngineModelInfo(tool: EngineTool, identity?: Identity): EngineModelInfo[] {
   const [asked, setAsked] = useState<EngineModelInfo[] | null>(live.get(tool) ?? null);
+  // A gated model (one only some accounts have) only for an account whose check said yes.
+  const open = useGates(identity);
   useEffect(() => {
     setAsked(live.get(tool) ?? null);
     if (LISTED.includes(tool) || !identity || (live.has(tool) && Date.now() - (askedAt.get(tool) ?? 0) < 600_000)) return;
@@ -54,7 +57,7 @@ export function useEngineModelInfo(tool: EngineTool, identity?: Identity): Engin
       on = false;
     };
   }, [tool, identity]);
-  return asked ?? ENGINE_MODEL_INFO[tool];
+  return ungated(asked ?? ENGINE_MODEL_INFO[tool], open);
 }
 
 /** Whether something typed could be a model's name, for one the list does not have. */

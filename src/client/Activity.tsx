@@ -563,6 +563,8 @@ function setupLine(ev: SessionEvent): boolean {
 const HIDDEN = new Set<string>([
   // A compaction undone: its Compacted line says so itself ("Undone"), so the undo is no row of its own (2026-11-28, the feed test).
   "context.restored",
+  // Friday ending a crew mate's turn that went on with nothing to show: the run's error end that follows says why (app.ts watchQuiet).
+  "run.stuck",
   // What an agent saved to the project's memory ("Remembered: … · Undo"): kept in Memory, not a row in the chat each time (Arun,
   // 2026-11-20: "get rid of this").
   "brain.remembered",
@@ -2570,9 +2572,21 @@ export function Activity({
               // default and a tag on every card would just be noise.
               const lane = idx === -1 ? null : lanes[idx]!;
               const seq = it.kind === "run" ? it.key : it.kind === "notes" ? it.evs[0]!.seq : it.ev.seq;
+              // In a crew room, a mate's reply right after its own last one, with nothing between and within ten minutes of it, carries on
+              // under the same face and name rather than drawing them again (Arun, 2026-12-01, the room revamp: "more simpler and not
+              // over crowding").
+              const prev = i > 0 ? visible[i - 1] : undefined;
+              // A reply with a reason of its own in its head (woke on, a routine, a goal, another mate's ask) keeps its head: tucked
+              // under the last one it would hide why it came (local-crew-wakes: a second wake's "Woke on" went unseen).
+              const ownWhy = (r: { lane: string; key: number }) => {
+                const st = startOf(ctx.events, r.lane, r.key);
+                const w = st ? whyRun(ctx.events, st, ctx.me.id) : null;
+                return !!w && w.label !== "You asked";
+              };
+              const cont = !!state.options.team && isLocal() && it.kind === "run" && prev?.kind === "run" && prev.lane === it.lane && !breaks[i] && !ownWhy(it) && i !== unreadAt && Math.abs((it.messages[0]?.ts ?? Date.now()) - (prev.messages.at(-1)?.ts ?? prev.ended?.ts ?? 0)) < 10 * 60_000;
               return (
                 // data-seq anchors the catch-up panel's "jump to where you left off".
-                <FeedRow key={feedKey(it)} settled={it.kind !== "run" || !!it.ended} data-seq={seq} data-lane={laneId} data-feed-sid={ctx.sid} className={`${lane ? "feed-item agent-lane" : "feed-item"}${isSetAside(rewinds, seq, laneId) ? " set-aside" : ""}`} style={lane ? ({ "--tint": agentLook(state, lane.id).tint } as React.CSSProperties) : undefined}>
+                <FeedRow key={feedKey(it)} settled={it.kind !== "run" || !!it.ended} data-seq={seq} data-lane={laneId} data-feed-sid={ctx.sid} {...(cont ? { "data-cont": "" } : {})} className={`${lane ? "feed-item agent-lane" : "feed-item"}${isSetAside(rewinds, seq, laneId) ? " set-aside" : ""}`} style={lane ? ({ "--tint": agentLook(state, lane.id).tint } as React.CSSProperties) : undefined}>
                   {breaks[i] && <div className="tm-daybreak" role="separator">{breaks[i]}</div>}
                   {/* Where the new part starts: what arrived after this person last looked, as a line that stays where it was when they opened the room. */}
                   {i === unreadAt && <div className="feed-unread" role="separator" aria-label="New since you looked" {...(i === agentUnreadAt ? { "data-catchup": "" } : {})}><span>New since you looked</span></div>}
@@ -3628,6 +3642,20 @@ function sendAgain(ctx: Ctx, text: string) {
   prefillComposer(quotes.length && ctx.quoteBox.current ? rest : text);
 }
 
+/** Who has read the person's message in a crew room, said once under their latest: "Seen by Nova", "Seen by Nova and Kit". */
+function seenNames(seq: number, said: string, copies: { lane: string; seq: number }[] | null, delivered: Set<number>, state: SessionState, ctx: Ctx): ReactNode {
+  const last = ctx.events.findLast((e) => e.body.type === "instruction" && e.actor.id === ctx.me.id && !e.body.text.startsWith("[Friday] "));
+  if (!last || (last.seq !== seq && !(copies ?? []).some((c) => c.seq === last.seq))) return null;
+  const lanes = copies ? copies.filter((c) => delivered.has(c.seq)).map((c) => c.lane) : [said];
+  const names = [...new Set(lanes.map((l) => agentNameFor(state, l)))];
+  if (!names.length) return null;
+  return (
+    <span className="delivery-seen">
+      <CheckIcon className="size-3" /> Seen by {names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}
+    </span>
+  );
+}
+
 function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; ctx: Ctx }) {
   const { me, state, delivered, send } = ctx;
   const [ask, confirmUI] = useConfirm();
@@ -3797,6 +3825,9 @@ function HumanMessage({ ev, ctx }: { ev: Ev<"instruction"> | Ev<"suggestion">; c
             <CheckIcon className="size-3" /> Agent picked this up
           </>
         )}
+        {/* In a crew room, who has read it, under the person's latest message only (Arun, 2026-12-01: the crew room's gaps, "Yes,
+            top five"): "Seen by Nova", as the crew's own talk says it. */}
+        {status === "seen" && !receipt && isLocal() && mine && seenNames(ev.seq, said, copies, delivered, state, ctx) }
         {status === "withdrawn" && "Taken back before the agent read it"}
         {status === "dropped" && "Not delivered: the run was cancelled first"}
         {fromName && <span className="muted"> · adopted from {fromName}'s suggestion</span>}
@@ -5005,7 +5036,7 @@ const RunBlock = memo(function RunBlock({ item, ctx, active, latest, typing, dra
             {recording ? "Testing…" : "Test it"}
           </button>
         )}
-        {roomActs && <RoomReplyActions sid={ctx.sid} lane={lane} root={finalMsg!.seq} events={ctx.events} done={!!item.ended && ended?.outcome === "done"} />}
+        {roomActs && <RoomReplyActions sid={ctx.sid} lane={lane} root={finalMsg!.seq} events={ctx.events} done={!!item.ended && ended?.outcome === "done"} text={finalMsg!.body.text} />}
         {/* Its work taken on elsewhere (Arun, 2026-11-15: "add easy bring it in to other coding sessions or crew rooms too from
             crews/crew rooms"): into a coding session, looked at first there (Bring it in), or to another room as a message to its lead. */}
         {sendable && (

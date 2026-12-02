@@ -113,7 +113,10 @@ for (const edition of ["hosted", "local"] as const) {
     // 2026-11-27.
     // To 450 on Nov 28 2026 for 0.4.5: own models' context events in types.ts (agent.message's window, context.compacted and
     // context.restored) and the Captain fixes (the bar's projects, its loaded flag): 449.0 local.
-    const FIRST = 450;
+    // To 452 on Dec 2 2026 for 0.4.10, measured on the release branch: the crew room's calmer head and its live line, the Coding
+    // tools page around each account and the account emails on the usage card, and Friday for Chrome's Settings row (450.3 hosted,
+    // 451.0 local).
+    const FIRST = 452;
     assert.ok(kb < FIRST, `The first screen downloads ${kb.toFixed(1)} KB brotli of app.js and its static imports, ${(kb - FIRST).toFixed(1)} KB over its ${FIRST} KB budget: something now loads with the app that could wait. Load it lazily (lazy-answer.tsx, React.lazy) or say why above and raise the budget. Its biggest modules as built: ${first.biggest}.`);
     // A session link waits on the session screen too: CodeMirror (~150 KB packed) loads with the first file opened, not here
     // (mirror-editor.tsx). Nov 4 2026, merged with build/e2e-hardening: 890 KB hosted (1,048 KB before; Oct 22: 710 KB).
@@ -164,7 +167,12 @@ for (const edition of ["hosted", "local"] as const) {
     // whatever they do on the chat"): a page or drawing drawn as it is written (LiveBlock DraftFrame, AnswerParts OpenFence), the
     // side panel's Canvas tab and the chat's way to it; the cards, the Canvas and its marking load as chunks of their own
     // (964.9 local, 964.4 hosted).
-    const SESSION = 966;
+    // To 967 on Dec 1 2026 for the crew room revamp (Arun: "Yes, build it"): each face's word in the room's head and a mate's
+    // back-to-back replies under one face (966.1 local, 965.6 hosted).
+    // To 968 on Dec 2 2026 for the pickers' gate for a model only some accounts have (model-gates.ts) (967.5 local).
+    // To 971 on Dec 2 2026 for 0.4.10, measured on the release branch: the crew room's gaps (a mate's live line and its time, Seen by,
+    // hand a reply to another mate) and the reply actions' row (969.0 hosted, 969.6 local).
+    const SESSION = 971;
     assert.ok(session.kb < SESSION, `A session link downloads ${session.kb.toFixed(1)} KB brotli before it can draw, ${(session.kb - SESSION).toFixed(1)} KB over its ${SESSION} KB budget: something now loads with the session screen that could wait for the card or panel that shows it. Its biggest modules as built: ${session.biggest}.`);
   });
 }

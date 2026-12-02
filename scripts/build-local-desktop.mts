@@ -44,6 +44,9 @@ await cp(path.join(root, "public"), path.join(dist, "public"), { recursive: true
 }
 // The Friday extension for the optional VS Code (src/vscode-ext/): plain files beside main.mjs, where src/runner/vscode.ts looks.
 await cp(path.join(root, "src", "vscode-ext", "friday"), path.join(dist, "vscode-ext", "friday"), { recursive: true });
+// Friday for Chrome's extension (extension/): plain files beside main.mjs, where src/chrome-link.ts looks, copied from there into
+// Friday's own folder for Chrome's Load unpacked (Settings › Chrome). In the open-source edition since v0.4.10 (Arun, 2026-12-02).
+await cp(path.join(root, "extension"), path.join(dist, "chrome-extension"), { recursive: true });
 // VS Code itself, packed per platform into build/code-server for electron-builder's extraResources (scripts/vscode-bundle.mts).
 execFileSync(process.execPath, [path.join(root, "node_modules", "tsx", "dist", "cli.mjs"), path.join(root, "scripts", "vscode-bundle.mts")], { cwd: root, stdio: "inherit" });
 await build({

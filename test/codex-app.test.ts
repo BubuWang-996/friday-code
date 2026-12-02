@@ -315,3 +315,45 @@ test("a sub-agent's thread starting and ending a turn doesn't end Friday's run o
   assert.deepEqual(s.notify("turn/completed", { threadId: "thr_1", turn: { id: "turn_1", status: "interrupted" } }).at(-1), { kind: "done" });
   assert.ok(s.ended());
 });
+
+test("Codex's plan (turn/plan/updated, 0.172's schema) is its todo, whole each time, so keep-going reads it as last left; exec's todo_list too", async () => {
+  const { keepGoingNote } = await import("../src/keep-going.js");
+  const { project } = await import("../src/session/projection.js");
+  const s = opened();
+  s.notify("turn/started", { threadId: "thr_1", turn: { id: "turn_1", status: "inProgress" } });
+  const plan = (statuses: string[]) => s.notify("turn/plan/updated", { threadId: "thr_1", turnId: "turn_1", explanation: null, plan: statuses.map((status, i) => ({ step: ["alpha", "beta", "gamma"][i], status })) });
+  const first = plan(["inProgress", "pending", "pending"]);
+  const call0 = (first[0] as Extract<AdapterOut, { kind: "message" }>).toolCalls[0]!;
+  assert.equal(call0.name, "todo");
+  assert.deepEqual(JSON.parse(call0.arguments), { todos: [{ content: "alpha", status: "in_progress" }, { content: "beta", status: "pending" }, { content: "gamma", status: "pending" }] });
+  const last = plan(["completed", "completed", "completed"]);
+  const callN = (last[0] as Extract<AdapterOut, { kind: "message" }>).toolCalls[0]!;
+  assert.notEqual(callN.id, call0.id, "each update a call of its own");
+  assert.deepEqual(s.notify("turn/plan/updated", { threadId: "thr_1", turnId: "turn_1", plan: [] }), [], "an empty plan draws nothing");
+  // Read by keep-going as it was last left: open steps nudge, all done doesn't.
+  const human = { id: "u", name: "Ada", kind: "human" as const };
+  const tool = { id: "engine", name: "Codex", kind: "agent" as const };
+  const log = (calls: typeof call0[]) =>
+    [
+      { actor: human, body: { type: "session.created", title: "t", ownerId: "u", ownerName: "Ada" } },
+      { actor: human, body: { type: "instruction", text: "Do the three steps.", interrupt: false } },
+      { actor: tool, body: { type: "run.started", causedBy: 2 } },
+      ...calls.map((c) => ({ actor: tool, body: { type: "agent.message", text: "", toolCalls: [c] } })),
+      { actor: tool, body: { type: "agent.message", text: "Working on it.", toolCalls: [] } },
+    ].map((e, i) => ({ seq: i + 1, ts: i, ...e })) as never;
+  const open = log([call0]);
+  assert.match(keepGoingNote(project("s", open), open, "main") ?? "", /your plan still has 3 steps open/);
+  const finished = log([call0, callN]);
+  assert.equal(keepGoingNote(project("s", finished), finished, "main"), null, "the last update has it all done");
+
+  // exec --json: todo_list started, updated, completed; the last drawn is how it was left.
+  const t: TurnSpec = { prompt: "Do it", resumeId: null, mode: "edits", system: "Note" };
+  const parse = codexExec.parser(t, { cwd: "/w", write: () => {}, end: () => {} });
+  const line = (o: unknown) => parse(JSON.stringify(o));
+  const items = (done: boolean[]) => done.map((completed, i) => ({ text: ["alpha", "beta"][i], completed }));
+  const a = line({ type: "item.started", item: { id: "td", type: "todo_list", items: items([false, false]) } });
+  const b = line({ type: "item.updated", item: { id: "td", type: "todo_list", items: items([true, false]) } });
+  const c = line({ type: "item.completed", item: { id: "td", type: "todo_list", items: items([true, true]) } });
+  const todosOf = (o: AdapterOut[]) => JSON.parse((o[0] as Extract<AdapterOut, { kind: "message" }>).toolCalls[0]!.arguments).todos.map((x: { status: string }) => x.status);
+  assert.deepEqual([todosOf(a), todosOf(b), todosOf(c)], [["pending", "pending"], ["completed", "pending"], ["completed", "completed"]]);
+});

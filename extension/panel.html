@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Friday</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="top">
+    <span class="mark" aria-hidden="true"><svg viewBox="4 5 92 92" fill="currentColor"><path d="M44.40 7.23L11.46 26.25A2.6 2.6 0 0 0 10.16 28.50L10.16 66.53A2.6 2.6 0 0 0 14.06 68.79L33.98 57.29A2.6 2.6 0 0 0 35.28 55.04L35.28 43.00A2.6 2.6 0 0 1 36.58 40.75L47.00 34.730A2.6 2.6 0 0 0 48.30 32.48L48.30 9.48A2.6 2.6 0 0 0 44.40 7.23Z"/><path d="M51.70 9.48L51.70 32.48A2.6 2.6 0 0 0 53.00 34.73L63.42 40.75A2.6 2.6 0 0 1 64.72 43.00L64.72 55.04A2.6 2.6 0 0 0 66.02 57.29L85.94 68.79A2.6 2.6 0 0 0 89.84 66.53L89.84 28.50A2.6 2.6 0 0 0 88.54 26.25L55.60 7.23A2.6 2.6 0 0 0 51.70 9.48Z"/><path d="M15.76 76.23L48.70 95.25A2.6 2.6 0 0 0 51.30 95.25L84.24 76.23A2.6 2.6 0 0 0 84.24 71.73L64.32 60.23A2.6 2.6 0 0 0 61.72 60.23L51.30 66.25A2.6 2.6 0 0 1 48.70 66.25L38.28 60.23A2.6 2.6 0 0 0 35.68 60.23L15.76 71.73A2.6 2.6 0 0 0 15.76 76.23Z"/></svg></span>
+    <b class="brand">Friday</b>
+    <span class="link" id="link" role="status" hidden><i></i><span id="linkText"></span></span>
+    <span class="grow"></span>
+    <button class="stopall" id="stopAll" type="button" hidden>Stop all</button>
+    <button class="ib" id="openFriday" type="button" aria-label="Open Friday" title="Open Friday" hidden><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h-3v9h9v-3M9 3.5h3.5V7M12.5 3.5 7 9"/></svg></button>
+    <button class="ib" id="more" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false" hidden><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></button>
+    <div class="menu" id="menu" role="menu" hidden>
+      <button type="button" role="menuitem" id="forget">Disconnect this Chrome</button>
+    </div>
+  </header>
+
+  <section id="pair" class="pair" hidden>
+    <div class="pair-in">
+      <div class="pair-faces" aria-hidden="true"><span class="face s36" style="--fc:#9a7cf0"></span><span class="face s36" style="--fc:#5b8def"></span><span class="face s36" style="--fc:#4fb07f"></span></div>
+      <h1>Connect to Friday</h1>
+      <p id="pairSay">Looking for Friday on this computer…</p>
+      <div class="pair-acts">
+        <button class="btn pri" type="button" id="retry">Connect</button>
+      </div>
+      <p class="err" id="pairErr" role="alert"></p>
+      <details class="code" id="codeBox">
+        <summary>Use a pairing code instead</summary>
+        <form id="pairForm" autocomplete="off">
+          <p>In Friday, open <b>Settings › Chrome</b> and type the code it shows.</p>
+          <label class="field"><span>Code</span><input id="code" name="code" placeholder="ABCD-EFGH" maxlength="12" spellcheck="false" autocapitalize="characters" required /></label>
+          <label class="field"><span>Friday's address</span><input id="addr" name="addr" placeholder="127.0.0.1:4321" spellcheck="false" /></label>
+          <button class="btn" type="submit" id="pairBtn">Pair</button>
+        </form>
+      </details>
+    </div>
+    <p class="fine">Crew mates work in their own tab groups, and in tabs you share. Passwords and card fields are never typed or read.</p>
+  </section>
+
+  <section id="app" class="app" hidden>
+    <nav class="targets" id="targets" role="tablist" aria-label="Who to talk to"></nav>
+    <div class="live" id="live" aria-live="polite"></div>
+    <div class="tabs" id="tabs" aria-label="Their tabs"></div>
+    <div class="banner" id="banner" role="status" hidden></div>
+    <main class="feed" id="feed" aria-live="polite"></main>
+    <footer class="box" id="box">
+      <textarea id="msg" rows="1" aria-label="Message" placeholder="Message your crew…"></textarea>
+      <div class="bar">
+        <div class="tab" id="tabLine"></div>
+        <span class="grow"></span>
+        <button class="send" type="button" id="send" aria-label="Send" disabled><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
+      </div>
+    </footer>
+  </section>
+
+  <script src="safety.js"></script>
+  <script src="link.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

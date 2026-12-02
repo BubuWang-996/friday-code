@@ -9,6 +9,7 @@ import type { Identity } from "./storage.js";
 import { pickedNow } from "./gauge.js";
 import { useToolLimits } from "./toolLimits.js";
 import { MenuButton } from "./ui.js";
+import { accountMeters, Meters } from "./tool-meters.js";
 
 /**
  * A coding tool's accounts on the computer (Arun, 2026-10-24: "add support for multiple account support for the coding tools",
@@ -409,6 +410,113 @@ export function AccountList({ identity, tool, onChanged, state }: { identity: Id
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Settings › Coding tools, a tool with several accounts (design A, Arun 2026-12-02): each account a row with who it is (its email,
+ * its name and plan under), its limits as bars with when they start over, and the one new sessions use marked, the others a
+ * "Use for new" away; signed out, its Sign in right there. "Add a … account" is the card's last row.
+ */
+export function AccountRows({ identity, tool, onChanged }: { identity: Identity; tool: LocalTool; onChanged: () => void }) {
+  const usage = useAccountUsage(identity, tool.tool);
+  const { rows, pick, name, adding, setAdding, signing, setSigning, confirm, setConfirm, renaming, setRenaming, busy, err, signIn, signOut, remove, rename, menu, prefer } = useAccountActions(identity, tool, onChanged);
+  const confirmLine = (a: Row) => (
+    <p className="acct-confirm">
+      {a.id === "default" ? `Signs ${name} out on this computer, for everything that uses it, not just Friday.` : `Signs ${a.label} out and takes it off this computer. Its conversations stay.`}
+      <span className="acct-confirm-acts">
+        <button type="button" className="btn ghost small" onClick={() => setConfirm("")}>
+          Keep
+        </button>
+        <button type="button" className="btn destructive small" disabled={busy === a.id} onClick={() => void (a.id === "default" ? signOut(a.id) : remove(a.id))}>
+          {a.id === "default" ? "Sign out" : "Remove"}
+        </button>
+      </span>
+    </p>
+  );
+  return (
+    <div className="cdt-accts">
+      <ul aria-label={`${name} accounts`}>
+        {rows.map((a, i) => {
+          const u = usage?.find((x) => x.id === a.id);
+          const email = a.email ?? u?.email ?? "";
+          const st = standing(a);
+          const off = a.loggedIn === false;
+          return (
+            <li key={a.id} className={`cdt-acct${off ? " off" : ""}${a.id === pick.id ? " pick" : ""}`}>
+              <span className="cdt-acct-row">
+                <span className={`acct-mark${off || a.out ? " dim" : ""}`} data-i={i % 4} aria-hidden>
+                  {(email || a.label).trim()[0]?.toUpperCase() ?? "?"}
+                </span>
+                {renaming?.id === a.id ? (
+                  <input
+                    className="acct-rename"
+                    autoFocus
+                    value={renaming.label}
+                    maxLength={40}
+                    aria-label={`New name for ${a.label}`}
+                    onChange={(e) => setRenaming({ id: a.id, label: e.target.value })}
+                    onBlur={() => rename(a.id, renaming.label)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) (e.preventDefault(), rename(a.id, renaming.label));
+                      if (e.key === "Escape") (e.preventDefault(), setRenaming(null));
+                    }}
+                  />
+                ) : (
+                  <span className="cdt-who">
+                    <b>{email || a.label}</b>
+                    <span>
+                      {[email ? a.label : "", u?.plan].filter(Boolean).join(" · ") || (off ? "" : "Signed in")}
+                      {st.text !== "Ready" && <span className={`cdt-pill ${off ? "bad" : "warn"}`}>{st.text}</span>}
+                    </span>
+                  </span>
+                )}
+                {off || signing?.id === a.id ? <span className="cdt-meters" /> : <Meters list={accountMeters(u)} none="Usage not read yet" />}
+                <span className="cdt-acct-end">
+                  {off ? (
+                    signing?.id === a.id ? null : (
+                      <button type="button" className="btn small" disabled={busy === a.id} onClick={() => void signIn(a.id)}>
+                        Sign in
+                      </button>
+                    )
+                  ) : a.id === pick.id ? (
+                    <span className="cdt-pill new" title="New sessions start on this account">
+                      New sessions
+                    </span>
+                  ) : (
+                    <button type="button" className="btn ghost small" onClick={() => prefer(a.id)} title="New sessions start on this account from now on">
+                      Use for new
+                    </button>
+                  )}
+                </span>
+                <MenuButton className="icon-btn tiny acct-menu" label={`${a.label}: more`} icon="more" end compact width={260} items={() => menu(a)().filter(Boolean) as never} />
+              </span>
+              {signing?.id === a.id && <Pending login={signing.login} tool={tool.tool} />}
+              {confirm === a.id && confirmLine(a)}
+            </li>
+          );
+        })}
+      </ul>
+      {adding ? (
+        <AddAccount
+          identity={identity}
+          tool={tool.tool}
+          taken={rows.map((a) => a.label)}
+          onCancel={() => setAdding(false)}
+          onAdded={(id, login) => {
+            setAdding(false);
+            setSigning({ id, login });
+            onChanged();
+          }}
+        />
+      ) : (
+        <button type="button" className="cdt-add" onClick={() => setAdding(true)}>
+          <Icon name="plus" size={13} />
+          Add a {name} account
+        </button>
+      )}
+      {err && <p role="alert" className="error small">{err}</p>}
+    </div>
   );
 }
 

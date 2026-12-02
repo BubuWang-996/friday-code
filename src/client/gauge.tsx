@@ -71,7 +71,7 @@ type Row = { label: string; used: number | null; resets: string; text?: string; 
 const winOf = (kind: string | null | undefined, minutes: number | null | undefined): Row["win"] =>
   kind === "five_hour" || minutes === 300 ? "5h" : kind === "seven_day" || minutes === 10_080 ? "week" : undefined;
 /** A tool at a glance: its limits, or the one short line that stands in for them. */
-type Glance = { plan?: string; rows: Row[]; empty?: string; link?: { label: string; href: string }; /** Why some limits are missing, said under what is there. */ note?: string };
+type Glance = { plan?: string; /** Who its own sign-in is (an email, or a GitHub login), when the tool says. */ who?: string; rows: Row[]; empty?: string; link?: { label: string; href: string }; /** Why some limits are missing, said under what is there. */ note?: string };
 
 const SHORT: Record<string, string> = { five_hour: "5h", seven_day: "Weekly", seven_day_opus: "Weekly · Opus", seven_day_sonnet: "Weekly · Sonnet", overage: "Extra" };
 const shortWindow = (min: number) => (min >= 40_000 ? "Monthly" : min >= 10_080 ? "Weekly" : min >= 60 ? `${Math.round(min / 60)}h` : `${min}m`);
@@ -189,11 +189,14 @@ export function glanceOf(limits: Read): Record<EngineTool, Glance> {
   };
   const claudeAccounts = byAccount("claude");
   const codexAccounts = byAccount("codex");
+  // Who it is signed in as (Arun, 2026-12-02: "also add account email here too"): with several accounts, each row says whose.
+  const who = (t: EngineTool) => (got?.emails?.[t] ? { who: got.emails[t]! } : {});
   return {
     ...(Object.fromEntries(ENGINE_TOOLS.map((t) => [t, elsewhere(t)])) as Record<EngineTool, Glance>),
     ...others,
     claude: {
       ...(got?.claudePlan ? { plan: got.claudePlan } : {}),
+      ...(claudeAccounts ? {} : who("claude")),
       rows: claudeAccounts ?? (got?.claudeWindows ?? []).map((w) => ({ ...row(SHORT[w.kind ?? ""] ?? w.label ?? "Limit", w.utilization === null ? null : w.utilization * 100, w.resetsAt, w.status), win: winOf(w.kind, null) })),
       // A slow answer is not a fault to report: "didn't answer in time" beside the context's own "Asking…" read as the card
       // contradicting itself (2026-10-29 verify). Said as what happens next, here, so an older computer's words are covered too.
@@ -204,17 +207,20 @@ export function glanceOf(limits: Read): Record<EngineTool, Glance> {
     },
     codex: {
       ...(codex?.plan ? { plan: codex.plan } : {}),
+      ...(codexAccounts ? {} : who("codex")),
       rows: codexAccounts ?? codexRows,
       empty: none || "No reading yet",
     },
     cursor: {
       ...(cursor?.plan ? { plan: cursor.plan } : {}),
+      ...who("cursor"),
       rows: (cursor?.windows ?? []).map((w) => row(w.label ?? "Included", w.usedPercent, w.resetsAt)),
       empty: none || cursor?.why || (cursor ? "No usage on this plan" : "Not shared on this computer"),
       link: { label: "See usage on cursor.com", href: "https://cursor.com/dashboard?tab=usage" },
     },
     copilot: {
       ...(got?.copilot?.plan ? { plan: got.copilot.plan } : {}),
+      ...who("copilot"),
       rows: (got?.copilot?.windows ?? []).map((w) => row(w.label ?? "Allowance", w.usedPercent, w.resetsAt)),
       empty: none || got?.copilot?.why || (got?.copilot ? "No allowance on this plan" : "Not shared on this computer"),
       link: { label: "See usage on github.com", href: "https://github.com/settings/copilot/features" },
@@ -232,6 +238,11 @@ function ToolGlance({ tool, g, bare = false }: { tool: EngineTool; g: Glance; /*
           <EngineMark tool={tool} size={14} />
           <b>{ENGINE_NAMES[tool]}</b>
           {g.plan && <span className="lg-plan">{g.plan}</span>}
+        </div>
+      )}
+      {g.who && (
+        <div className={`lg-who${bare ? " bare" : ""}`} title={g.who}>
+          {g.who}
         </div>
       )}
       {g.rows.length ? (

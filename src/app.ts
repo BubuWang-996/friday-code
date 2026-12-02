@@ -37,6 +37,7 @@ import { knowledgeDirs } from "./mate-knowledge.js";
 import { recordChange as keepMemoryChange } from "./mate-memory.js";
 import { mcpPrivateAllowed } from "./private-net.js";
 import { publicFetch } from "./agent/fetch-url.js";
+import { ChromeLink, chromeBrowsers, chromeExtensionSource, chromeRequest, chromeSocket, chromeTool, keepExtension } from "./chrome-link.js";
 import { teamColour } from "./teammate-look.js";
 import { useCrewArtifacts } from "./engine/work.js";
 import { defaultHome, diagnosticsHttp, healthHttp } from "./diagnostics.js";
@@ -177,7 +178,7 @@ import { ago as agoOf, LocalPeers, LOOK_AT as SESSIONS_LOOKED_AT, MODE_RANK, new
 import { genUiTool } from "./gen-ui.js";
 import { branchesAt, branchRef, cleanProject, isFolderProject, parseLsRemote, projectNote, repoAt, repoKey, repoName, resolveMember, type MemberRepo, type RoomProject } from "./room-project.js";
 import { backAt, backupText, offBackup, onBackup, backupOf, backupsOf, cleanBackups, checkInDue, checkInText, cleanCheckIn, describeCheckIn, keepRunState, MAX_CHECKINS, missedSlot, quietCheckIns, type CheckIn, cleanRoom, cleanTrust, cleanTeammate, FILES_RULE, MEMORY_FILE, MEMORY_MAX, memoryText, defaultFolder, makeFolder, MAX_ROOMS, MAX_TEAMMATES, MAX_THREADS, NEW_THREAD, onOwnModel, projectsOf, roomKeep, runsOnName, teammateNote, TeammateStore, worktreeHolding, type Room, type Teammate, type TeammateView } from "./teammates.js";
-import { limitHit, planLimitHit } from "./limit-reset.js";
+import { limitHit, planLimitHit, policyFlagged } from "./limit-reset.js";
 import { RESUME_NUDGE } from "./limit-handoff.js";
 import { noteRunEnd } from "./limited.js";
 import { heldByPerson, runnableQueue } from "./held.js";
@@ -670,27 +671,34 @@ export async function createApp(o: AppOptions) {
     if (run?.status !== "running") return;
     const start = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && (e.body.type === "run.started" || e.body.type === "run.resume"))?.seq ?? 0;
     const key = `${o.prefix}runaway:${sid}:${lane}:${start}`;
-    // A person's own agent was already told once this run to try another way: only a loop since then counts.
+    // Told already this run to try another way: only a loop since then counts.
     const steered = Number((await redis.get(key)) ?? 0);
-    // Being told right now (claimed, not yet written): a step that lands meanwhile waits for the next look.
-    if (steered === 1) return;
     const loop = runawayIn(steered > 1 ? events.filter((e) => e.seq > steered) : events, lane);
     if (!loop) return;
     const mate = await mateLane(sid, lane);
-    // A person's own agent, the first time in a run: told to take another way, and its run goes on (Arun, 2026-11-30: nothing in a
-    // coding session should get in the way of work going on without the person). A pause only if it loops again after that.
-    if (!mate && !steered) {
-      if (!(await redis.set(key, "1", "EX", 86_400, "NX"))) return;
-      const said = await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: runawaySteer(loop), interrupt: false }, { lane });
-      if (!said.ok) return void (await redis.del(key));
-      await redis.set(key, String(said.seq), "EX", 86_400);
-      void bus.wake(sid, lane);
+    // A loop is a word to take another way, and the run goes on (Arun, 2026-11-30: nothing in a coding session should get in the way
+    // of work going on without the person). A crew mate is never stopped for it (2026-12-01, of "Stopped: it did chrome press 4
+    // times…": "get rid of this too because it is getting in the way"): each loop is another word, the third and on to set that part
+    // aside and go on with the rest. A person's own agent is paused if it loops again after its one word; refusals hand either back.
+    const steers = Number((await redis.get(`${key}:steers`)) ?? 0);
+    if (mate ? loop.kind !== "refused" : !steered) {
+      // Being told right now: a step that lands meanwhile waits for the next look.
+      if (!(await redis.set(`${key}:lock`, "1", "EX", 30, "NX"))) return;
+      try {
+        const said = await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: runawaySteer(loop, steers), interrupt: mate && steers >= 2 }, { lane });
+        if (!said.ok) return;
+        await redis.set(key, String(said.seq), "EX", 86_400);
+        await redis.set(`${key}:steers`, String(steers + 1), "EX", 86_400);
+        void bus.wake(sid, lane);
+      } finally {
+        await redis.del(`${key}:lock`);
+      }
       return;
     }
     if (!(await redis.set(`${key}:${mate ? "mate" : "again"}`, "1", "EX", 86_400, "NX"))) return;
     await store.append(sid, FRIDAY, { type: "run.guarded", command: loop.command, times: loop.times, kind: loop.kind }, { lane });
-    // A crew mate stops and says where it got to (Arun, 2026-11-15: "It should stop, say what it tried, and ask you"): its turn is
-    // cut short by a word from Friday that it answers in three lines, touching nothing. Any other agent is paused, as before.
+    // A crew mate refused three times stops and says where it got to (Arun, 2026-11-15: "It should stop, say what it tried, and ask
+    // you"): its turn is cut short by a word from Friday that it answers in three lines, touching nothing. Any other agent is paused.
     if (mate) {
       const said = await store.append(sid, { id: "friday", name: "Friday", kind: "system" }, { type: "instruction", text: `[Friday] ${runawayText(loop).replace(/ Tell it to carry on.*$/, "")} Don't try it again and don't change anything. In three short lines say what you tried, what went wrong each time, and what you need from the person to go on.`, interrupt: true }, { lane });
       if (said.ok) void bus.wake(sid, lane);
@@ -776,7 +784,10 @@ export async function createApp(o: AppOptions) {
     goAheadNos.set(key, nos);
     if (nos < 3) return;
     goAheadNos.delete(key);
-    await store.append(sid, FRIDAY, { type: "run.pause" }, { lane: g.lane });
+    // Said in Needs you, with what it was refused and a way to go on (needs-you.ts; crew review, 2026-12-01: it sat stopped unseen).
+    const askId = ev.body.approval.id;
+    const asked = (await store.events(sid)).findLast((e) => e.body.type === "engine.approval" && e.body.id === askId);
+    await store.append(sid, FRIDAY, { type: "run.pause", refused: asked?.body.type === "engine.approval" ? (asked.body.items[0] ?? "") : "" }, { lane: g.lane });
   };
   /** A run's record as it ends, what revises it later, each turn's tokens toward its plan's burn rate, and a message queued behind a busy tool. */
   const noteRun = async (sid: string, ev: SessionEvent) => {
@@ -3125,7 +3136,10 @@ export async function createApp(o: AppOptions) {
           ? "[Friday] Your usage limit has reset. Carry on with your task where you left off; don't start over."
           : "[Friday] Your tool hit a short rate limit partway through, so Friday waited a moment. Carry on where you left off; don't start over."
         : `[Friday] Your last turn stopped on an error${err ? ` (${err.split("\n")[0]!.slice(0, 200)})` : ""}, so Friday is trying it again. Carry on where you left off; don't start over. If the same thing fails again, work round it, or say in one line what blocks you.`;
-      return tellTeammate(sid, lane, text, { hop: 1, ownTurn: true });
+      // What it was doing, said again: an error can take the tool's conversation with it, and "carry on" then means nothing.
+      const task = events.findLast((e) => e.seq < seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && !e.body.approval && !e.body.keepGoing && (e.actor.kind === "human" || e.body.mesh?.kind === "task" || !!e.body.mesh?.board));
+      const what = !limitHit(err, end?.ts) && task?.body.type === "instruction" ? `\n\nThe task it was on (${task.actor.name}): ${task.body.text.trim().replace(/\s+/g, " ").slice(0, 700)}` : "";
+      return tellTeammate(sid, lane, `${text}${what}`, { hop: 1, ownTurn: true });
     };
 
     /** The brief over [since, until] across every place the team works (team-away.ts teamBrief). */
@@ -3192,26 +3206,59 @@ export async function createApp(o: AppOptions) {
         if (!state || !events) continue;
         for (const lane of Object.values(p.lanes)) {
           const run = runOf(state, lane).status;
-          if (run === "running" || run === "waiting_for_human" || run === "paused" || !state.engines[lane]?.online) continue;
-          if (!runnableQueue(events, lane, pendingFor(state, lane)).length) continue;
+          if (run === "running" || run === "waiting_for_human" || run === "paused") continue;
+          const queued = runnableQueue(events, lane, pendingFor(state, lane)).length > 0;
+          // Its tool not there, with work for it: started again here, rather than the work waiting for the page to be opened.
+          if (!state.engines[lane]?.online) {
+            if (queued || (state.board?.tasks ?? []).some((t) => t.status === "claimed" && t.lane === lane)) void bringBack(p, lane, state).catch((e) => closingOr("[teammates] bring back", e));
+            continue;
+          }
+          if (!queued) continue;
           void bus.wake(p.sid, lane);
         }
+        // Work given out that can't start where it went: whoever gave it hears, once (AgentMesh.sweepAsks).
+        await mesh.sweepAsks(p.sid).catch((e) => closingOr("[teammates] assigned work", e));
       }
+    };
+    /**
+     * A crew mate's lane on this computer whose tool isn't running (it failed to start as Friday opened, or its runner gave up) and
+     * that has work waiting: started again, after 1, 2, 5, 10, 30 and then every 60 minutes while it keeps failing (crew review,
+     * 2026-12-01: a lane that didn't come back at the start waited for the page to be opened, its queue and the asks to it with it).
+     * One on another of the person's computers comes back as that computer links (localLinks).
+     */
+    const BACK_AFTER_MIN = [1, 2, 5, 10, 30, 60];
+    const backTries = new Map<string, { at: number; n: number }>();
+    const bringBack = async (p: { sid: string; lanes: Record<string, string> }, lane: string, state: SessionState) => {
+      const key = `${p.sid} ${lane}`;
+      const had = backTries.get(key);
+      if (had && Date.now() - had.at < BACK_AFTER_MIN[Math.min(had.n - 1, BACK_AFTER_MIN.length - 1)]! * 60_000) return;
+      const id = Object.entries(p.lanes).find(([, l]) => l === lane)?.[0];
+      const t = id ? await teammates.get(id) : null;
+      const by = ownerIn(state);
+      if (!t || t.machine || !by) return;
+      backTries.set(key, { at: Date.now(), n: (had?.n ?? 0) + 1 });
+      const place = await placeOf(p.sid, lane);
+      await startTeammate(p.sid, by, t, { ifOffline: true }, place?.keepAs ? { lane, keepAs: place.keepAs } : undefined)
+        .then(() => void backTries.delete(key))
+        .catch((e: Error) => console.error(`[teammates] ${t.name} didn't come back in ${p.sid}: ${e.message}`));
     };
 
     /**
-     * Whether this computer should be kept awake (local/desktop.ts): away, and the team has work in hand: a lane running or
-     * something queued, a resume or wake due within two hours, or a board still being worked on.
+     * Whether this computer should be kept awake (local/desktop.ts): a crew mate's turn under way, always; and while away, the team
+     * has work in hand: something queued, a resume or wake due within two hours, or a board still being worked on.
      */
     const wantsAwake = async (): Promise<boolean> => {
       if (await teammates.paused()) return false;
       // A room running on its own keeps the computer awake for as long as it runs.
       if (Object.keys(await teammates.selfRuns()).length) return true;
-      if (!(await teammates.away())) return false;
+      const away = !!(await teammates.away());
       const soon = Date.now() + 2 * 3_600_000;
       for (const p of await placesNow()) {
         const state = await store.state(p.sid).catch(() => null);
         if (!state) continue;
+        // A turn under way, whether or not the person is away: idle sleep cut long turns short, as an error (crew review, 2026-12-01).
+        if (Object.values(p.lanes).some((l) => runOf(state, l).status === "running")) return true;
+        if (!away) continue;
         if (state.board && boardBusy(state)) return true;
         // A resume is spent at its time (teamResume), not taken off: one more than five minutes past is behind it.
         if (Object.values(state.resumes ?? {}).some((r) => r.at > Date.now() - 5 * 60_000 && r.at <= soon)) return true;
@@ -3223,9 +3270,11 @@ export async function createApp(o: AppOptions) {
     awake = wantsAwake;
 
     /**
-     * After a teammate's run ends, while the person is away: a turn that ended on a question is answered once, "decide it yourself"
-     * (team-away.ts awayAnswer); one that stopped on an error that isn't a usage limit is tried again after 2, 10 and 30 minutes.
-     * And a lane whose tool was changed while it worked starts again on it now (restartLater).
+     * After a teammate's run ends: one that stopped on an error that isn't a usage limit is tried again after 2, 10 and 30 minutes,
+     * whether or not the person is away (Arun, 2026-12-01: "we need to improve crew to fully autonomous and follow through with their
+     * tasks… and reliable": a failed turn stayed failed while he was at the computer). While the person is away, a turn that ended on
+     * a question is answered once, "decide it yourself" (team-away.ts awayAnswer). And a lane whose tool was changed while it worked
+     * starts again on it now (restartLater).
      */
     const ERROR_RETRIES = [2, 10, 30];
     const afterTeamRun = async (sid: string, lane: string, end: SessionEvent) => {
@@ -3241,10 +3290,11 @@ export async function createApp(o: AppOptions) {
       }
       const sr = (await teammates.selfRuns())[sid];
       if (sr && !end.body.cut) return void (await afterSelfRun(sid, lane, end));
-      const a = await teammates.away();
-      if (!a || end.body.cut) return;
+      if (end.body.cut) return;
       const [state, events] = await Promise.all([store.state(sid), store.events(sid)]);
       if (end.body.outcome === "error") {
+        // Told to stop or hold since: theirs to send on (held.ts). Stopped by its provider's safeguards: never sent there again.
+        if (heldByPerson(events, lane) || policyFlagged(end.body.error)) return;
         if (limitHit(end.body.error, end.ts)) return;
         // Counted since its current task began: its turns on one task tried three times at most.
         const from = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "instruction" && (e.actor.kind === "human" || e.body.mesh?.kind === "task" || !!e.body.mesh?.board))?.seq ?? 0;
@@ -3252,6 +3302,8 @@ export async function createApp(o: AppOptions) {
         if (tries < ERROR_RETRIES.length) await scheduleTeamResume(sid, lane, Date.now() + ERROR_RETRIES[tries]! * 60_000 * (teammateDry.retryMs !== undefined ? teammateDry.retryMs / 60_000 : 1));
         return;
       }
+      const a = await teammates.away();
+      if (!a) return;
       await answerAway(sid, lane, end, state, events, a.until);
     };
     /**
@@ -4029,6 +4081,10 @@ export async function createApp(o: AppOptions) {
           // Ask first: held until the person says, with nothing handed on meanwhile (Arun, 2026-11-15: "ask before switching").
           if (t.onLimit === "ask") {
             await teammates.put({ ...t, switchAsk: { to, from: t.tool, sid, lane, endSeq: end.seq, resetsAt: hit.resetsAt ?? null, at: Date.now() } });
+            // Never answered: it carries on on its own tool once the limit lifts, rather than waiting on the ask for good (crew review,
+            // 2026-12-01). A switch said yes to meanwhile has run by then, and the resume is spent on nothing (teamResume).
+            const now = Date.now();
+            await scheduleTeamResume(sid, lane, hit.resetsAt && hit.resetsAt > now && hit.resetsAt < now + 8 * 86_400_000 ? hit.resetsAt + 60_000 : now + 60 * 60_000);
             return true;
           }
           const backup = onBackup(t, hit.resetsAt ?? null, Date.now(), to);
@@ -4328,6 +4384,14 @@ export async function createApp(o: AppOptions) {
      * Restart; and asked once, as Friday, how it stands, unless it is waiting on a command it ran (a long build is work).
      */
     const MATE_QUIET_MS = 12 * 60_000;
+    /**
+     * And a turn that keeps going with nothing to show (Arun, 2026-12-01: "fix this now"; the runner only ends a tool that is silent
+     * and idle, not one busy in a loop): this long with nothing from it after its nudge, its turn is ended as an error, which the
+     * crew's retry tries again (afterTeamRun). Longer while a command it ran is out (a long build is work); never while it waits on
+     * a Friday tool (wait_for_agent, ask_agent) or the person.
+     */
+    const MATE_STUCK_MS = 40 * 60_000;
+    const MATE_STUCK_COMMAND_MS = 90 * 60_000;
     const watchQuiet = async (now = Date.now()) => {
       const team = await teammates.team();
       if (!team) return;
@@ -4340,13 +4404,19 @@ export async function createApp(o: AppOptions) {
         const events = await store.events(p.sid);
         for (const lane of running) {
           // Its own last sign of life: not the watchdog's line, nor Friday's word asking how it stands.
-          const last = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type !== "run.quiet" && !(e.body.type === "instruction" && e.actor.kind === "system"));
+          const last = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type !== "run.quiet" && e.body.type !== "run.stuck" && !(e.body.type === "instruction" && e.actor.kind === "system"));
           if (!last || now - last.ts < MATE_QUIET_MS) continue;
-          if (!(await redis.set(`${o.prefix}quiet:${p.sid}:${lane}:${last.seq}`, "1", "EX", 86_400, "NX"))) continue;
           // Waiting on a command it ran, its answer not back yet.
           const results = new Set(events.filter((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "tool.result").map((e) => (e.body as { callId: string }).callId));
           const asked = events.findLast((e) => (e.lane ?? MAIN_LANE) === lane && e.body.type === "agent.message" && e.body.toolCalls.some((c) => !results.has(c.id)));
           const open = asked?.body.type === "agent.message" ? asked.body.toolCalls.find((c) => !results.has(c.id) && (c.name === "shell" || c.name === "run_command")) : undefined;
+          // Too long with nothing to show: ended, once for this silence, unless it waits on a Friday tool.
+          const onFriday = asked?.body.type === "agent.message" && asked.body.toolCalls.some((c) => !results.has(c.id) && /^mcp__friday__/.test(c.name));
+          if (!onFriday && now - last.ts >= (open ? MATE_STUCK_COMMAND_MS : MATE_STUCK_MS) && (await redis.set(`${o.prefix}stuck:${p.sid}:${lane}:${last.seq}`, "1", "EX", 86_400, "NX"))) {
+            await store.append(p.sid, FRIDAY, { type: "run.stuck", minutes: Math.round((now - last.ts) / 60_000) }, { lane });
+            continue;
+          }
+          if (!(await redis.set(`${o.prefix}quiet:${p.sid}:${lane}:${last.seq}`, "1", "EX", 86_400, "NX"))) continue;
           let command = "";
           try {
             command = open ? String((JSON.parse(open.arguments || "{}") as { command?: unknown }).command ?? "").slice(0, 160) : "";
@@ -4354,7 +4424,7 @@ export async function createApp(o: AppOptions) {
             command = "";
           }
           await store.append(p.sid, FRIDAY, { type: "run.quiet", since: last.ts, ...(command ? { command } : { nudged: true }) }, { lane });
-          if (!command) await tellTeammate(p.sid, lane, `[Friday] Nothing has happened on your turn for ${Math.round((now - last.ts) / 60_000)} minutes. If you are stuck or waiting on something, say what in one line; otherwise carry on.`);
+          if (!command) await tellTeammate(p.sid, lane, `[Friday] Nothing has happened on your turn for ${Math.round((now - last.ts) / 60_000)} minutes. If you are stuck, wrap up: say in one line where it stands and what's left, and end the turn. If you are waiting on something, say what in one line; otherwise carry on.`);
         }
       }
     };
@@ -4465,8 +4535,18 @@ export async function createApp(o: AppOptions) {
     };
     // Friday's own word to a paused crew's lead (the stuck board) waits with the rest (agent-mesh crewPaused).
     mesh.crewPaused = async (sid) => (await teammates.sessions()).includes(sid) && (await teammates.paused());
-    // Friday nudges a crew room's lead by itself only while its person is Away and hasn't paused it; other sessions as before.
-    mesh.leadNudges = async (sid) => !(await teammates.sessions()).includes(sid) || (!(await teammates.paused()) && !!(await teammates.away?.().catch(() => null)));
+    // Friday nudges a crew room's lead by itself (a stuck board, a task gone quiet) while its person is Away, or about work they asked
+    // for: a board posted in the last day from a turn their own message started ("Nothing crowds a crew room unless you asked",
+    // 2026-11-25; and Arun, 2026-12-01: "fully autonomous and follow through with their tasks"). Never while it's paused.
+    const askedForBoard = async (sid: string) => {
+      const events = await store.events(sid).catch(() => [] as SessionEvent[]);
+      const posted = events.findLast((e) => e.body.type === "board.posted");
+      if (!posted || Date.now() - posted.ts > 86_400_000) return false;
+      const started = events.findLast((e) => e.seq < posted.seq && (e.lane ?? MAIN_LANE) === (posted.lane ?? MAIN_LANE) && e.body.type === "run.started");
+      const by = started?.body.type === "run.started" ? events.find((e) => e.seq === (started.body as { causedBy?: number }).causedBy) : undefined;
+      return by?.actor.kind === "human";
+    };
+    mesh.leadNudges = async (sid) => !(await teammates.sessions()).includes(sid) || (!(await teammates.paused()) && (!!(await teammates.away?.().catch(() => null)) || (await askedForBoard(sid))));
     hub.teamPaused = async (sid, lane, people, running) => {
       if (!(await teammates.sessions()).includes(sid)) return false;
       // The person's own message always goes through: the one person here is the crew's owner. Pause holds what waits, not a run.
@@ -4545,6 +4625,8 @@ export async function createApp(o: AppOptions) {
     teamTimers.push(setInterval(() => void know.tick().catch((e) => closingOr("[knowledge]", e)), 10 * 60_000));
     teamTimers.at(-1)?.unref?.();
   }
+  /** Friday for Chrome (chrome-link.ts): set below where the crew is, on this computer's Friday. */
+  let chromeLink: ChromeLink | null = null;
   // Team workflows (team-workflows.ts): the Team's automations, each run a board in its room that the board machinery works
   // through (Arun, 2026-10-28: "make the automation for the teams platform different it can be like a workflow automation
   // design like we did with the agent tab page a while ago"). Their schedules go off with the automations' tick.
@@ -4599,6 +4681,31 @@ export async function createApp(o: AppOptions) {
           return r ? { ...r, note: withArtifacts(r.note), tools: [...(r.tools ?? []), ...ARTIFACT_AGENT_TOOLS] } : r;
         };
       }
+    }
+    // Friday for Chrome (chrome-link.ts; Arun, 2026-11-30: "a chrome extension where your crew mates can work along side you in
+    // the browser"): the person's own Chrome, paired in Settings › Chrome, where a mate in the Crew room or one of its rooms works
+    // in the tabs put in its group. Its tool is offered only while that Chrome is connected.
+    if (o.local.chrome && localEdition()) {
+      const link = (chromeLink = new ChromeLink({ kv: redis, prefix: o.prefix, friday: o.appUrl ? new URL(o.appUrl).origin : `http://127.0.0.1:${o.port}`, log: (l) => console.log(`[chrome] ${l}`) }));
+      const crewSid = async (sid: string) => sid === (await teammates.team()) || (await teammates.rooms()).some((r) => r.sid === sid);
+      mesh.chromeTools = chromeTool(link, crewSid, async (sid, lane) => {
+        const team = await teammates.team();
+        const room = sid === team ? null : (await teammates.rooms()).find((r) => r.sid === sid);
+        if (sid !== team && !room) return null;
+        const t = (await teammates.list()).find((m) => (room ? room.lanes[m.id] === lane : m.lane === lane));
+        if (!t) return null;
+        // In a room of several, its tabs are the room's, shared by everyone in it; a mate's own thread (a room of one) is its own.
+        const shared = room && !room.thread && Object.keys(room.lanes).length > 1 ? { id: room.id, name: room.name, tint: teamColour(room.name) } : undefined;
+        return { id: t.id, name: t.name, tint: teamColour(t.look ?? t.name), ...(shared ? { room: shared } : {}) };
+      });
+      // Its files refreshed where Chrome loads them from, once the person has put them there (the visible folder, or where an earlier
+      // Friday put it): an update's extension, in place.
+      // Each with the key that pairs it by itself (link.stamp), new each time Friday starts.
+      const from = chromeExtensionSource(here);
+      const chromeAt = o.local.chrome;
+      const stampAll = () => Promise.all([chromeAt, o.local?.chromeOld].filter((d): d is string => !!d).map((d) => link.stamp(d).catch(() => undefined)));
+      if (from && existsSync(chromeAt)) void keepExtension(from, chromeAt, o.local.chromeOld ? [o.local.chromeOld] : []).then(stampAll).catch((e: unknown) => console.error("[chrome]", e));
+      else if (from && o.local.chromeOld && existsSync(o.local.chromeOld)) void keepExtension(from, o.local.chromeOld).then(stampAll).catch((e: unknown) => console.error("[chrome]", e));
     }
     workflows = new TeamWorkflows({ redis, prefix: o.prefix, teammates, store, teamSid: () => teamSession(me, LOCAL_WORKSPACE.id), dispatch: (sid) => mesh.dispatch(sid), log: closingOr, changed: () => appChanged("workflows") });
     // The lead, told with the reports that a workflow's board is through: which workflow it was, and how to land it.
@@ -5927,6 +6034,10 @@ export async function createApp(o: AppOptions) {
   // ── HTTP ─────────────────────────────────────────────────────────
   const server = http.createServer((req, res) => {
     if (closing) return json(res, 503, { error: "Server is shutting down" });
+    // Friday for Chrome's extension (chrome-link.ts): its few routes with its token, before the rule that only Friday's own page
+    // may ask anything: an extension's page has an address of its own, and holds no key.
+    const viaChrome = chromeLink ? chromeRequest(req.method ?? "GET", (req.url ?? "/").split("?")[0]!, req.headers) : null;
+    if (viaChrome) return void chromeEntry(req, res, viaChrome);
     // The open-source edition has no sign-in, so only this computer's own pages may talk to it (localOnly).
     if (o.local && !localOnly(req, appOrigin)) return json(res, 403, { error: "Friday only answers its own pages on this computer." });
     // And only what carries this install's key (local/local-key.ts): a program on this computer is not a page, and says whatever
@@ -5934,6 +6045,27 @@ export async function createApp(o: AppOptions) {
     if (o.local?.key && !onPreviewHost(req) && !keyed(req)) return void unkeyed(req, res);
     serve(req, res);
   });
+  /**
+   * A request of the extension's (chrome-link.ts chromeRequest), passed on as Friday's own page would ask it, with whatever it said
+   * about who it is dropped and only that it is Chrome said: the route's own checks then hold as for the page. The token is checked
+   * here first, but for the pairing, whose code its route checks.
+   */
+  const chromeEntry = (req: http.IncomingMessage, res: http.ServerResponse, kind: "pair" | "token"): void => {
+    const pass = (id?: string) => {
+      for (const k of Object.keys(req.headers)) if (/^(cookie|authorization|x-friday-.*)$/i.test(k)) delete req.headers[k];
+      const origin = o.appUrl ? new URL(o.appUrl).origin : `http://127.0.0.1:${o.port}`;
+      req.headers.host = new URL(origin).host;
+      req.headers.origin = origin;
+      req.headers["x-friday-via"] = "chrome";
+      if (id) req.headers["x-friday-chrome-id"] = id;
+      serve(req, res);
+    };
+    if (kind === "pair") return pass();
+    void chromeLink!.check(req.headers["x-friday-chrome"]).then(
+      (b) => (b ? pass(b.id) : json(res, 401, { error: "This Chrome isn't paired with Friday now. Pair it again from Friday › Settings › Chrome." })),
+      () => json(res, 500, { error: "Internal error" }),
+    );
+  };
   const serve = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     // A JSON body bigger than readJson reads (256 KB) is refused before it is read, with a 413 rather than a dropped
     // connection (Testing API-12). Uploads aren't JSON, and the routes that read larger JSON themselves keep their limits.
@@ -10210,6 +10342,107 @@ export async function createApp(o: AppOptions) {
       }
       return json(res, 404, { error: "Not found" });
     }
+    // Friday for Chrome (chrome-link.ts). From Friday's own page: the Chromes paired, a code to pair one, forgetting one, and the
+    // extension's folder shown for Load unpacked. From the extension (x-friday-via chrome, which only chromeEntry sets): pairing with
+    // the code, the crew, keeping a passage in a mate's Knowledge, and forgetting itself.
+    if (chromeLink && o.local && url.pathname.startsWith("/api/chrome")) {
+      const link = chromeLink;
+      const fromChrome = req.headers["x-friday-via"] === "chrome";
+      const chromeId = fromChrome ? String(req.headers["x-friday-chrome-id"] ?? "") : "";
+      if (req.method === "POST" && url.pathname === "/api/chrome/pair") {
+        if (!fromChrome) return json(res, 403, { error: "Pair from the extension's side panel." });
+        const b = await readJson(req);
+        const r = await link.pair(b.code, b.name, b.auto);
+        return "token" in r ? json(res, 200, r) : json(res, r.status, { error: r.error });
+      }
+      if (fromChrome) {
+        if (!chromeId) return json(res, 401, { error: "Not paired." });
+        const ctx = await context(req);
+        if (!ctx) return json(res, 401, { error: "Sign in first." });
+        if (req.method === "POST" && url.pathname === "/api/chrome/forget") return json(res, 200, { ok: await link.forget(chromeId) });
+        if (!teammates) return json(res, 404, { error: "There's no crew here." });
+        const owner = { id: ctx.me.id, name: ctx.me.name };
+        if (req.method === "GET" && url.pathname === "/api/chrome/crew") {
+          // The crew for the side panel: each mate's face colour and its chat (its lane in the Crew room), and the rooms, so what
+          // waits on the person there is theirs to answer from the panel too.
+          const sid = await teamSession(owner, ctx.workspace.id);
+          const views = await teammateViews(sid);
+          const rooms = await teammates.rooms();
+          return json(res, 200, {
+            sid,
+            invite: signInvite(o.secret, sid, "owner"),
+            friday: o.appUrl ? new URL(o.appUrl).origin : "",
+            // Each room's mates, so the panel can talk to the whole room and show who is in it; a mate's own threads are its own.
+            // A message to the room goes to its lead, who splits the work among the others, as the room's own box sends it.
+            rooms: await Promise.all(
+              rooms.map(async (r) => {
+                const lead = r.thread ? undefined : (await store.state(r.sid).catch(() => null))?.lead;
+                return { id: r.id, sid: r.sid, name: r.name, invite: signInvite(o.secret, r.sid, "owner"), tint: teamColour(r.name), members: Object.keys(r.lanes), lanes: r.lanes, ...(lead ? { lead } : {}), ...(r.thread ? { thread: r.thread } : {}) };
+              }),
+            ),
+            mates: views.map((t) => ({ id: t.id, name: t.name, role: t.role, lane: t.lane, tint: teamColour(t.look ?? t.name), status: t.status, line: t.line })),
+          });
+        }
+        if (req.method === "POST" && url.pathname === "/api/chrome/keep") {
+          // A passage picked on a page, kept in the mate's Knowledge as a saved note with where it came from (crew-knowledge.ts, the
+          // Knowledge page's own store): the selection bubble's Add to Knowledge.
+          const b = await readJson(req);
+          const t = typeof b.mate === "string" ? await teammates.get(b.mate) : null;
+          if (!t) return json(res, 404, { error: "That crew mate isn't here any more." });
+          const text = str(b.text, 20_000).trim();
+          if (!text) return json(res, 400, { error: "Pick some text first." });
+          if (!crewKnow) return json(res, 404, { error: "Knowledge isn't on in this edition." });
+          const r = await crewKnow.http(t, "POST", "knowledge", { text, ...(str(b.title, 200).trim() ? { title: str(b.title, 200).trim() } : {}), ...(/^https?:/.test(str(b.url, 2000)) ? { url: str(b.url, 2000) } : {}) });
+          return r.status === 200 ? json(res, 200, { ok: true, name: t.name }) : json(res, r.status, r.body);
+        }
+        return json(res, 404, { error: "Not found" });
+      }
+      if (req.method === "GET" && url.pathname === "/api/chrome") {
+        const v = await link.view();
+        // The folder Settings names is there to load from: put there the first time it is shown.
+        const from = chromeExtensionSource(here);
+        if (from && o.local.chrome) await keepExtension(from, o.local.chrome, o.local.chromeOld ? [o.local.chromeOld] : []).then(() => link.stamp(o.local!.chrome!)).catch(() => {});
+        // The browsers on this computer that take it, each with its extensions page, for Settings' Open button (chromeBrowsers).
+        const onPath = (n: string) => (process.env.PATH ?? "").split(path.delimiter).map((d) => path.join(d, n)).find((f) => existsSync(f)) ?? null;
+        const browsers = chromeBrowsers(process.platform, process.env, osHome(), existsSync, onPath).map((b) => ({ id: b.id, name: b.name, page: b.page }));
+        const folder = from && o.local.chrome ? o.local.chrome : null;
+        // Said as a person reads it: ~/Friday/Friday for Chrome on macOS and Linux, the whole path on Windows.
+        const short = folder && process.platform !== "win32" && folder.startsWith(osHome() + path.sep) ? `~${folder.slice(osHome().length)}` : folder;
+        return json(res, 200, { ...v, folder, short, found: !!from, port: o.port, apps: browsers, platform: process.platform });
+      }
+      if (req.method === "POST" && url.pathname === "/api/chrome/code") return json(res, 200, link.newCode());
+      const gone = /^\/api\/chrome\/browsers\/([0-9a-f]{12})$/.exec(url.pathname);
+      if (req.method === "DELETE" && gone) return json(res, 200, { ok: await link.forget(gone[1]!) });
+      if (req.method === "POST" && url.pathname === "/api/chrome/open") {
+        // A browser's extensions page opened for the person (Settings › Chrome, step 1): its own program run with the page, which an
+        // open browser hands to its window. chrome:// pages can't be opened from a link, so this is the way in.
+        const b = await readJson(req);
+        const onPath = (n: string) => (process.env.PATH ?? "").split(path.delimiter).map((d) => path.join(d, n)).find((f) => existsSync(f)) ?? null;
+        const app = chromeBrowsers(process.platform, process.env, osHome(), existsSync, onPath).find((x) => x.id === b.browser);
+        if (!app) return json(res, 404, { error: "That browser isn't on this computer." });
+        if (!process.env.FRIDAY_NO_REVEAL) {
+          const c = spawnChild(app.bin, [app.page], { detached: true, stdio: "ignore", windowsHide: true });
+          c.on("error", () => {});
+          c.unref();
+        }
+        return json(res, 200, { ok: true, page: app.page });
+      }
+      if (req.method === "POST" && url.pathname === "/api/chrome/folder") {
+        // The extension put in Friday's own folder and that folder shown, for Chrome's Load unpacked.
+        const from = chromeExtensionSource(here);
+        if (!from || !o.local.chrome) return json(res, 404, { error: "This Friday was built without the Chrome extension." });
+        const dir = await keepExtension(from, o.local.chrome, o.local.chromeOld ? [o.local.chromeOld] : []);
+        await link.stamp(dir).catch(() => undefined);
+        if ((await readJson(req)).show === true && !process.env.FRIDAY_NO_REVEAL) {
+          const [cmd, args] = process.platform === "darwin" ? ["open", [dir]] : process.platform === "win32" ? ["explorer", [dir]] : ["xdg-open", [dir]];
+          const c = spawnChild(cmd!, args as string[], { detached: true, stdio: "ignore", windowsHide: true });
+          c.on("error", () => {});
+          c.unref();
+        }
+        return json(res, 200, { folder: dir });
+      }
+      return json(res, 404, { error: "Not found" });
+    }
     // Your other computers (local/computers.ts), from this computer's own page only: the ones paired and whether each is linked
     // now, a code to add one, and taking one away; and this computer used from another's Friday (local/join.ts).
     // The page's own settings, kept beside the data (client/page-keep.ts): a page keeps them in its browser storage, which belongs to
@@ -10607,6 +10840,8 @@ export async function createApp(o: AppOptions) {
   // laptop that went to sleep.
   // A browser's terminals on one of its owner's machines (registry termOpen, src/runner/terminals.ts).
   const termWss = new WebSocketServer({ noServer: true, maxPayload: 4 << 20 });
+  // Friday for Chrome's extension (chrome-link.ts): what a mate does, down to it; what came of it, back. A screenshot is the biggest.
+  const chromeWss = new WebSocketServer({ noServer: true, maxPayload: 16 << 20 });
   /** How much may wait to go to one page before it is cut off (see `behind` below); FRIDAY_SLOW_PAGE_MB for a test. */
   const slowPageBytes = (Number(process.env.FRIDAY_SLOW_PAGE_MB) || 64) * 1024 * 1024;
   // Your other computers' links (the open-source edition, over a home network or Tailscale) are asked every 10s, not 25: one
@@ -10619,6 +10854,11 @@ export async function createApp(o: AppOptions) {
     // host looked at from another computer (local/hosts.ts), whose previews can't load from localhost directly. Before the check
     // that only Friday's own page may open a socket: this one comes from the preview's own address, and goes only to that port.
     if (o.local && onPreviewHost(req)) return void previewSocket(req, socket, head);
+    // Friday for Chrome's socket (chrome-link.ts): from the extension, whose first message is its token.
+    if (chromeLink && chromeSocket(new URL(req.url ?? "/", "http://localhost").pathname, req.headers as { host?: string; origin?: string })) {
+      const link = chromeLink;
+      return void chromeWss.handleUpgrade(req, socket, head, (ws) => link.attach(ws, req));
+    }
     if (o.local && !localOnly(req, appOrigin)) return void socket.destroy();
     // Nor a socket without this install's key (local/local-key.ts): the terminal's is a shell on this computer.
     if (o.local?.key && !keyed(req)) return void socket.destroy();
@@ -11249,6 +11489,17 @@ export async function createApp(o: AppOptions) {
           : Promise.resolve();
       await Promise.all([tools, mates]);
       if (closing) return;
+      // A crew mate's go-ahead still open from before: its half hour starts again (it was kept only in memory), so one asked in work
+      // nobody started doesn't wait for good after a restart (crew review, 2026-12-01).
+      if (teammates)
+        for (const sid of await teammates.sessions().catch(() => [] as string[])) {
+          const [st, evs] = await Promise.all([store.state(sid).catch(() => null), store.events(sid).catch(() => null)]);
+          if (!st || !evs) continue;
+          for (const ask of Object.values(st.approvals ?? {})) {
+            const ev = evs.findLast((e) => e.body.type === "engine.approval" && e.body.id === ask.id);
+            if (ev?.body.type === "engine.approval" && ev.body.guard) void crewGoAhead(sid, ev).catch((e) => console.error("[go-ahead]", e));
+          }
+        }
       // Off the list once nothing is going there (a tool that couldn't come back, a run that ended): the next start skips it.
       for (const sid of look) await store.settleLive(sid, liveIn).catch(() => {});
       if (!listed) await store.liveReady();

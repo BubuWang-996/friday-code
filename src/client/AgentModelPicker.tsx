@@ -3,7 +3,8 @@ import { StarIcon } from "lucide-react";
 import { dragEnds } from "./drag-end.js";
 import { isOwnModel } from "../own-model-id.js";
 import { ownName, useOwnModels } from "./ownModelStore.js";
-import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
+import { ENGINE_MODEL_INFO, ENGINE_NAMES, ENGINE_TOOLS, ungated, type EngineEffort, type EngineTool, type Thinking } from "../types.js";
+import { gateOpen } from "./model-gates.js";
 import { useRailLimits } from "./gauge.js";
 import type { Plan } from "../plan-types.js";
 import { EngineMark, VendorMark } from "./BrandMarks.js";
@@ -617,7 +618,7 @@ export function AgentModelPicker({
      * 2026-11-19: "it shouldnt repeat"), and its first group headed, so its models don't read as more favourites.
      */
     const toolList = (t: EngineTool, starred?: Set<string>) => {
-      const list = (t === engine ? cliModels : ENGINE_MODEL_INFO[t]).filter((m) => !starred?.has(`${t}|${m.id}`));
+      const list = (t === engine ? cliModels : ungated(ENGINE_MODEL_INFO[t], gateOpen)).filter((m) => !starred?.has(`${t}|${m.id}`));
       const out: ReactElement[] = [];
       let label: string | null = starred ? "Models" : null;
       let rows: (ReactElement | false)[] = [];
@@ -638,7 +639,7 @@ export function AgentModelPicker({
     // Typed in the search: every tool's models and your own, not only those of the tool shown.
     const everywhere = () => (
       <>
-        {[...here, ...away].map((t) => group(ENGINE_NAMES[t], (t === engine ? cliModels : ENGINE_MODEL_INFO[t]).filter((m) => m.id !== "auto").map((m) => line(t, m.id, m.label, wordOf(m.blurb, m.id), cliOn(t, m.id), markOf(t), `${ENGINE_NAMES[t]} ${m.label} ${m.id}`)), `q:${t}`))}
+        {[...here, ...away].map((t) => group(ENGINE_NAMES[t], (t === engine ? cliModels : ungated(ENGINE_MODEL_INFO[t], gateOpen)).filter((m) => m.id !== "auto").map((m) => line(t, m.id, m.label, wordOf(m.blurb, m.id), cliOn(t, m.id), markOf(t), `${ENGINE_NAMES[t]} ${m.label} ${m.id}`)), `q:${t}`))}
         {ownOffered && ownGroups()}
       </>
     );

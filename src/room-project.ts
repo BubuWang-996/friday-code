@@ -265,3 +265,16 @@ export function parseLsRemote(out: string): { branches: string[]; default?: stri
   }
   return { branches, ...(d ? { default: d } : {}) };
 }
+
+/**
+ * Whether a board task is work away from the project's files: research, drafting, the web, a browser, outreach. Those go to any free
+ * crew mate, with or without a copy of the project (Arun's crew, 2026-12-01: three Reddit research tasks sat "No crew mate here has
+ * splashxmoon/Multiplayer-AI yet"). Anything owning files, with a check to run, or with a word of code about it stays on the project.
+ */
+const OFF_PROJECT = /\b(research\w*|subreddits?|reddit|r\/\w+|tweets?|twitter|linkedin|hacker news|product hunt|peerpush|newsletters?|outreach|e-?mails?|draft(s|ed|ing)?|posts?|posting|browser|chrome|web ?search|search the web|look(ing)? up|sources|competitors?|market|interviews?|surveys?|sign-?ups?|pitch(es)?|press|blog)\b/i;
+const ON_PROJECT = /\b(code|codebase|repo(sitory)?|implement\w*|refactor\w*|bug|fix(es|ing)?|tests?|typecheck|lint|api|endpoint|component|function|class|module|schema|migration|deploy\w*|commit|branch|pull request|PR|merge|build (the|a)|ship|src\/|\.tsx?|\.py|\.js|package\.json)\b/i;
+export function offProject(t: { title: string; detail: string; owns: string[]; check?: string }): boolean {
+  if (t.owns.length || t.check) return false;
+  const text = `${t.title} ${t.detail}`;
+  return OFF_PROJECT.test(text) && !ON_PROJECT.test(text);
+}

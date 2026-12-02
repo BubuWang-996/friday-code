@@ -66,8 +66,25 @@ export function WorkLine({ step, title, since, open, onOpen }: { step: string; /
   }, [awake, start]);
 
   const words = useHeldWords(step, awake);
+  // How long it has been at it, after its step once that is past a few seconds ("Reading the brief · 8s"), ticking each second.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!awake) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [awake]);
+  const secs = Math.floor((now - start) / 1000);
+  const took = secs < 5 ? "" : secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m`;
 
-  if (!awake) return <span className="wl-line" role="status" aria-label={step} />;
+  // Its first moments, three dots typing rather than nothing after its name (Arun, 2026-12-01: the crew room's gaps, "Yes, top five").
+  if (!awake)
+    return (
+      <span className="wl-line wl-wait" role="status" aria-label={step}>
+        <i />
+        <i />
+        <i />
+      </span>
+    );
   const phrase = (
     <span className="wl-slot" {...(title && title !== words ? { title } : {})}>
       <Shine key={words} className="wl-phrase">
@@ -88,6 +105,7 @@ export function WorkLine({ step, title, since, open, onOpen }: { step: string; /
       ) : (
         phrase
       )}
+      {took && <span className="wl-took">{took}</span>}
     </span>
   );
 }

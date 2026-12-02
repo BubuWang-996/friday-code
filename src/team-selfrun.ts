@@ -61,11 +61,16 @@ export const saysGoalReached = (text: string) => /^\s*(?:[*_#>\s-]*)GOAL REACHED
  */
 export function movedSince(events: SessionEvent[], seq: number): boolean {
   for (let i = events.length - 1; i >= 0 && events[i]!.seq > seq; i--) {
-    const t = events[i]!.body.type;
+    const b = events[i]!.body;
+    const t = b.type;
     if (t === "agent.diff" || t === "board.finished" || t === "board.checked" || t === "board.reviewed" || t === "folder.applied") return true;
+    // Work in Work counts too: a doc, a table or an app made or changed, a draft put to the person (crew review, 2026-12-01: a room
+    // writing artifacts was switched off after two nudges, as if nothing moved).
+    if (t === "agent.message" && (b.toolCalls ?? []).some((c) => MADE.test(c.name))) return true;
   }
   return false;
 }
+const MADE = /(^|__)(make_artifact|edit_artifact|update_table|propose_send|post_proof)$/;
 
 /** The lead's last words in a room after `seq`, if any. */
 export function leadSaid(events: SessionEvent[], lead: string, after: number): string {

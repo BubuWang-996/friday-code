@@ -26,7 +26,8 @@ export function CodingToolsSection({ identity }: { identity: Identity }) {
           <AutoUpdateRow identity={identity} />
         </div>
       )}
-      <div className="set-card set-computer">
+      {/* Its own cards (design A, Arun 2026-12-02), so no card around them; the card stays while there's no computer to list. */}
+      <div className={machine.mode === "local" || machine.mode === "linked" ? "set-computer cdt-page" : "set-card set-computer"}>
         <MachineBadge identity={identity} machine={machine} refresh={refresh} inline part="tools" />
       </div>
       <Facts className="px-0.5" items={[{ term: "What runs here", detail: "Your own coding tools, under your own logins. Friday never sees their keys or meters them." }]} />

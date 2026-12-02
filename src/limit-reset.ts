@@ -44,9 +44,11 @@ type RunLike = { status: string; sinceSeq: number; error?: string };
  * since, or one that finished a turn after it stopped. The session reads as stopped no longer: the status bar and the sidebar
  * said "Claude Code stopped" in red after Codex had finished the work (Arun, 2026-10-28: "iron everything and ensure we are good").
  */
-export function carriedOn(state: { run: RunLike; laneRuns: Record<string, RunLike>; finished?: Record<string, number>; lanes: { id: string }[] }, lane: string): boolean {
+export function carriedOn(state: { run: RunLike; laneRuns: Record<string, RunLike>; finished?: Record<string, number>; lanes: { id: string }[]; handedOn?: Record<string, number> }, lane: string): boolean {
   const runOf = (id: string) => (id === MAIN_LANE ? state.run : state.laneRuns[id]);
   const run = runOf(lane);
+  // Its task handed to another agent since it stopped (agent-mesh.ts onLimit): a provider's safeguards too, which nothing else carries.
+  if (run?.status === "error" && (state.handedOn?.[lane] ?? 0) > run.sinceSeq) return true;
   if (run?.status !== "error" || !(limitHit(run.error) || signedOut(run.error))) return false;
   return [MAIN_LANE, ...state.lanes.map((l) => l.id)].some((id) => id !== lane && (runOf(id)?.status === "running" || (state.finished?.[id] ?? 0) > run.sinceSeq));
 }

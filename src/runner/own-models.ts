@@ -100,6 +100,7 @@ async function store(models: OwnModel[]): Promise<void> {
   await chmod(FILE(), 0o600).catch(() => {});
 }
 
+
 export async function listOwnModels(): Promise<{ models: OwnModelView[] }> {
   return { models: (await load()).map(view) };
 }

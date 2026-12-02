@@ -108,6 +108,8 @@ export type AdapterOut =
   | { kind: "done"; error?: string; held?: boolean };
 
 export interface TurnSpec {
+  /** A crew mate in the Crew room or a room: it has the person's Chrome through Friday's chrome tool, so never Claude in Chrome. */
+  crew?: boolean;
   prompt: string;
   /** The CLI's own conversation id from the previous turn, so it keeps its memory. */
   resumeId: string | null;
@@ -612,7 +614,9 @@ function blockText(content: unknown): string {
 
 // Never for Friday's own small asks (lean: lessons, suggestions, plans), which use no tools at all: --chrome had each of them connect
 // to the Chrome extension as it started, a slower start for every background call beside the person's own turn (2026-11-29).
-const withChrome = (t: TurnSpec) => !t.lean && (!!t.work || process.env.FRIDAY_MINE === "1") && offered(t, "--chrome");
+// Nor for a crew mate, which has the person's Chrome through Friday for Chrome (chrome-link.ts): with both, the mates reached for
+// Claude in Chrome, found it unconnected and gave up on the person's Chrome (Arun, 2026-12-01).
+const withChrome = (t: TurnSpec) => !t.lean && !t.crew && (!!t.work || process.env.FRIDAY_MINE === "1") && offered(t, "--chrome");
 
 /**
  * Claude Code's auto mode, as TurnSpec.skip names it once refused: a version from before it, or an account it isn't open to,
@@ -1047,6 +1051,8 @@ export const codexExec: Adapter = {
     const blocked: string[] = [];
     /** What has been shown of each message still being written (item.updated). */
     const shown = new Map<string, string>();
+    /** Updates of its plan so far (todo_list), each drawn as a call of its own. */
+    let planMoves = 0;
     return (line) => {
       const m = json(line);
       if (!m) return [];
@@ -1066,6 +1072,11 @@ export const codexExec: Adapter = {
         // message once it is complete. Only what extends what was shown; a rewrite waits for the whole.
         case "item.updated": {
           if (it.type === "collab_tool_call") return agents(it);
+          // Its plan as it moves: the whole of it again, under an id of its own each time.
+          if (it.type === "todo_list") {
+            const c = codexPlan(`${id}-${++planMoves}`, it.items);
+            return c ? [{ kind: "message", text: "", toolCalls: [c] }] : [];
+          }
           if (it.type !== "agent_message" && it.type !== "reasoning") return [];
           const text = str(it.text);
           const had = shown.get(id) ?? "";
@@ -1078,6 +1089,11 @@ export const codexExec: Adapter = {
           if (it.type === "collab_tool_call") return agents(it);
           if (it.type === "agent_message") return str(it.text) ? [{ kind: "message", text: str(it.text), toolCalls: [] }] : [];
           if (it.type === "reasoning") return str(it.text) ? [{ kind: "message", text: "", toolCalls: [], reasoning: str(it.text) }] : [];
+          // Its plan as it was left, whatever was drawn when it started.
+          if (it.type === "todo_list") {
+            const c = codexPlan(`${id}-${++planMoves}`, it.items);
+            return c ? [{ kind: "message", text: "", toolCalls: [c] }] : [];
+          }
           const c = codexCall(it);
           if (!c) return [];
           const out: AdapterOut[] = started.has(id) ? [] : [{ kind: "message", text: "", toolCalls: [c] }];
@@ -1121,9 +1137,26 @@ const SHELL_NAME = String.raw`(?:powershell|pwsh|bash|zsh|sh)(?:\.exe)?`;
 const SHELL_WRAP = new RegExp(String.raw`^(?:"(?:[^"]*[\\/])?${SHELL_NAME}"|(?:\S*[\\/])?${SHELL_NAME})\s+(?:-NoProfile\s+)?(?:-Command|-lc|-c)\s+(['"])((?:(?!\1)[\s\S])*)\1$`, "i");
 export const codexCommand = (raw: string): string => SHELL_WRAP.exec(raw.trim())?.[2] ?? raw;
 
+/**
+ * Codex's plan as Friday's `todo` call, the whole of it each time, so keep-going reads it as it was last left (keep-going.ts
+ * unfinishedPlan; crew review, 2026-12-01: a Codex mate's plan was never read). The app-server's turn/plan/updated is
+ * [{ step, status: pending | inProgress | completed }]; exec's todo_list item is { items: [{ text, completed }] }.
+ */
+export function codexPlan(id: string, steps: unknown): ToolCall | null {
+  const list: any[] = Array.isArray(steps) ? steps : [];
+  if (!list.length) return null;
+  const todos = list.map((s) => ({
+    content: str(s?.step) || str(s?.text),
+    status: typeof s?.completed === "boolean" ? (s.completed ? "completed" : "pending") : str(s?.status) === "inProgress" ? "in_progress" : str(s?.status) || "pending",
+  }));
+  return call(id, "todo", { todos });
+}
+
 function codexCall(it: Record<string, any>): ToolCall | null {
   const id = str(it.id);
   switch (it.type) {
+    case "todo_list":
+      return codexPlan(id, it.items);
     case "command_execution":
       return call(id, "shell", { command: codexCommand(str(it.command)) });
     case "file_change": {
@@ -1281,6 +1314,8 @@ export const codex: Adapter = {
     let base: Tok | null = kept?.res?.tokenTotals ?? null;
     let total: Tok | null = null;
     let lastCall: { context: number; window: number } | null = null;
+    /** Updates of its plan this turn (turn/plan/updated), each drawn as a call of its own. */
+    let planMoves = 0;
 
     const step = (toolCalls: ToolCall[]): AdapterOut[] => {
       if (!text && !thought && !toolCalls.length) return [];
@@ -1503,6 +1538,11 @@ export const codex: Adapter = {
           if (drafted.get(id) === said) return [];
           drafted.set(id, said);
           return [{ kind: "delta", channel: "tool", text: said }];
+        }
+        // Its plan, updated (update_plan): the whole of it each time, as Friday's todo (codexPlan).
+        case "turn/plan/updated": {
+          const c = codexPlan(`plan-${str(p?.turnId) || "turn"}-${++planMoves}`, p?.plan);
+          return c ? step([c]) : [];
         }
         case "item/plan/delta": {
           const id = str(p?.itemId);

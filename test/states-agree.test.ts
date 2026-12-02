@@ -39,7 +39,7 @@ test("a working agent is said the same off the projection and off the log: start
   log.push(ev(agent, { type: "agent.message", text: "", toolCalls: [call("c1", "shell", { command: "npm run build" })] }));
   assert.deepEqual(both(log), { row: "Running npm run build", panel: "Running npm run build" });
   log.push(ev(agent, { type: "tool.result", callId: "c1", name: "shell", output: "built", isError: false }));
-  assert.deepEqual(both(log), { row: LIVE_WORDS.thinking, panel: LIVE_WORDS.thinking }, "its step back: deciding what next, not still running it");
+  assert.deepEqual(both(log), { row: "Going over what npm run build printed", panel: "Going over what npm run build printed" }, "its step back: going over what it printed, not still running it");
   assert.deepEqual(both(log, "text"), { row: LIVE_WORDS.writing, panel: LIVE_WORDS.writing });
   // A step whose result never comes (a plan, say) doesn't read over its streaming answer.
   log.push(ev(agent, { type: "agent.message", text: "", toolCalls: [call("c2", "update_plan", { plan: [] })] }));

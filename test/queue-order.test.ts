@@ -42,6 +42,13 @@ test("what a person slipped into a turn is owed until it is checked on; one the 
   const back = ev(friday, { type: "instructions.requeued", seqs: [c.seq], steer: true } as EventBody);
   let events = [a, started, d0, b, db, m, dm, c, dc, back];
   assert.deepEqual(steeredOwed(events, MAIN_LANE), [b.seq], "the person's, taken, not the agent's, not the one put back");
+  // A teammate's message slipped into a turn that then failed goes back too (agents), never Friday's own.
+  const km = say(kit, "can you check the flaky test?", { mesh: { id: "k1", kind: "ask", fromLane: "lk", fromName: "Kit", toName: "Ada", hop: 1, by: null } });
+  const dk = ev(friday, { type: "instructions.delivered", seqs: [km.seq], steer: true } as EventBody);
+  const fm = say({ id: "agent", name: "Friday", kind: "agent" }, "The board is stuck", { mesh: { id: "f1", kind: "tell", fromLane: "x", fromName: "Friday", toName: "Ada", hop: 1, by: null } });
+  const df = ev(friday, { type: "instructions.delivered", seqs: [fm.seq], steer: true } as EventBody);
+  assert.deepEqual(steeredOwed([...events, km, dk, fm, df], MAIN_LANE, true), [b.seq, km.seq]);
+  assert.deepEqual(steeredOwed([...events, km, dk, fm, df], MAIN_LANE), [b.seq], "the check at a run's end asks only after the person's");
   const note = owedNote(events, [b.seq]);
   assert.ok(note.startsWith(OWED_HEAD));
   assert.match(note, /Ada: also the receipts/);
@@ -64,4 +71,16 @@ test("a server gone mid-turn puts back everything the turn held, not only the la
   const c = say(ada, "and the docs");
   const events = [a, ev(ada, { type: "run.started", causedBy: a.seq } as EventBody), ev(friday, { type: "instructions.delivered", seqs: [a.seq], turn: "t1" } as EventBody), b, ev(friday, { type: "instructions.delivered", seqs: [b.seq], steer: true } as EventBody), c, ev(friday, { type: "instructions.delivered", seqs: [c.seq], steer: true } as EventBody)];
   assert.deepEqual(cutTurnOf(events, MAIN_LANE), { seqs: [a.seq, b.seq, c.seq], turn: "t1" });
+});
+
+test("work another agent handed over is a task of its own: one a turn, never sharing one, a teammate's word still riding along (crew review, 2026-12-01)", () => {
+  seq = 0;
+  const mesh = (id: string, kind: "task" | "tell") => ({ mesh: { id, kind, fromLane: "lk", fromName: "Kit", toName: "Ivy", hop: 1, by: null } });
+  const t1 = say(kit, "Draft the r/opensource post", mesh("t1", "task"));
+  const tell = say(kit, "fyi the drafts doc is v8", mesh("m1", "tell"));
+  const t2 = say(kit, "Draft the r/SideProject post", mesh("t2", "task"));
+  const events = [t1, tell, t2];
+  assert.deepEqual(oneTaskAhead(events, [t1.seq, tell.seq, t2.seq]), [t1.seq, tell.seq], "the second task waits for a turn of its own");
+  const a = say(ada, "and the changelog");
+  assert.deepEqual(oneTaskAhead([...events, a], [a.seq, t2.seq]), [a.seq], "after a person's task, not with it");
 });

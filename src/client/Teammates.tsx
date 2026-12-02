@@ -1437,11 +1437,23 @@ export function TeamRun({ sid, lane, active, doing, said, outcome, changed, stam
  * response bubble thing like we have in the agent individual rooms too for the crew rooms"): its own chat, a side thread and
  * Save as a skill, as icons; a thread with replies says how many.
  */
-export function RoomReplyActions({ sid, lane, root, events, done }: { sid: string; lane: string; root: number | null; events: SessionEvent[]; done: boolean }) {
+export function RoomReplyActions({ sid, lane, root, events, done, text }: { sid: string; lane: string; root: number | null; events: SessionEvent[]; done: boolean; /** The reply's words, for handing it on. */ text?: string }) {
   const m = mateOn(lane);
   if (!m) return null;
+  // Hand this reply to another mate in the room (Arun, 2026-12-01: the crew room's gaps, "Yes, top five"): the box fills with them
+  // @-named and the reply quoted, to add a word and send, as the coding sessions' hand-off does for a tool.
+  const others = matesIn(sid).filter((x) => x.lane !== lane);
+  const quote = (text ?? "").trim().slice(0, 600).split("\n").map((l) => `> ${l}`).join("\n");
   return (
     <>
+      {others.length > 0 && !!quote && (
+        <MenuButton
+          className="rsp-hand"
+          icon="handoff"
+          label={`Hand this to another teammate`}
+          items={() => [{ heading: "Hand to" }, ...others.map(({ m: o }) => ({ label: o.name, mark: <Face seed={o.look ?? o.name} size={16} />, onSelect: () => prefillComposer(`@${o.name} ${m.name} said:\n${quote}\n\nTake it from here: `) }))]}
+        />
+      )}
       {/* No "Open its chat" bubble under a reply (Arun, 2026-11-16: "get rid of this"): its face in the room's list opens it. */}
       {root !== null && <ThreadChip sid={sid} root={root} lane={lane} events={events} icon />}
       {done && (
@@ -2579,6 +2591,10 @@ function RowMore({ label, open, onOpen }: { label: string; open: boolean; onOpen
  * Beside a team chat's name, who is in it: each teammate's face, the lead's with its core solid, and how it stands; a press opens its
  * chat there. A room's purpose is on hover.
  */
+/** How a crew mate stands, in the room's head: a word or two. */
+const headWord = (s: MateSays["state"]): string =>
+  s === "working" ? "working" : s === "waiting" ? "needs you" : s === "stopped" ? "stopped" : s === "limited" ? "out of usage" : s === "offline" ? "offline" : "idle";
+
 export function TeamFaces({ sid, lead }: { sid: string; lead: string | null }) {
   useTeamVersion();
   const focused = useFocusedAgent(sid);
@@ -2591,16 +2607,25 @@ export function TeamFaces({ sid, lead }: { sid: string; lead: string | null }) {
   if (team && sid === team.sid && focused !== ALL) return null;
   // A crew mate's thread is that crew mate's chat: its name is the header's, with nobody else to switch to.
   if (threadLaneOf(sid)) return null;
-  // Faces only: the sidebar's faces wear the badges and the line over the box says who works, so the header says neither again
-  // (audit CREW-14, 2026-11-04). How each stands is still in its title.
+  // Each face with how it stands here in a word or two, the one at work with a live dot (Arun, 2026-12-01, of the crew room revamp
+  // mock: "Yes, build it"): the room's life said once, at its head, rather than in rows over the feed. The face blinks at work and
+  // dozes at rest. Up to four say their word; more, or a narrow room, show faces only, the word on hover.
+  const words = mates.length <= 4;
   return (
-    <span className="tm-faces" role="group" aria-label="Who is in it" title={purpose || undefined}>
+    <span className="tm-faces" role="group" aria-label="Who is in it" title={purpose || undefined} data-words={words || undefined}>
       {mates.map(({ lane, m }) => {
         // How it stands in this chat, not across every room it is in (statusLineIn), said on hover.
-        const line = statusLineIn(sid, lane, m);
+        const says = mateStatus(m, { sid, lane });
+        const word = headWord(says.state);
         return (
-          <button key={lane} type="button" className="tm-faces-one" data-on={focused === lane ? "true" : undefined} title={`${m.name}${lane === lead ? " · leads" : ""} · ${line}`} aria-label={`${m.name}${lane === lead ? ", leads" : ""}: ${line}`} onClick={() => focusAgent(sid, focused === lane ? ALL : lane)}>
-            <Face seed={m.look ?? m.name} size={24} lead={lane === lead} />
+          <button key={lane} type="button" className="tm-faces-one" data-on={focused === lane ? "true" : undefined} data-state={says.state} title={`${m.name}${lane === lead ? " · leads" : ""} · ${says.line}`} aria-label={`${m.name}${lane === lead ? ", leads" : ""}: ${says.line}`} onClick={() => focusAgent(sid, focused === lane ? ALL : lane)}>
+            <Face seed={m.look ?? m.name} size={words ? 20 : 24} lead={lane === lead} status={statusIn(sid, lane, m)} />
+            {words && (
+              <span className="tm-faces-word" aria-hidden="true">
+                {says.state === "working" && <i className="tm-faces-dot" />}
+                <b>{m.name}</b> {word}
+              </span>
+            )}
           </button>
         );
       })}

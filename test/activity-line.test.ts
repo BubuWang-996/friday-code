@@ -36,7 +36,7 @@ test("what it is doing is the call still waiting on its result", () => {
 
 test("with every result back it is deciding, with only words it is answering, with nothing yet it is starting", () => {
   const back = [start(1), step(2, [tc("a", "read_file", { path: "a.ts" })]), result(3, "a")];
-  assert.equal(doingNow(back, "main")!.text, "Thinking about what to do next");
+  assert.equal(doingNow(back, "main")!.text, "Going over a.ts");
   assert.equal(doingNow([start(1), step(2, [], "Here is what I found")], "main")!.text, "Writing its answer");
   assert.equal(doingNow([start(1)], "main")!.text, "Getting started");
 });
@@ -105,4 +105,19 @@ test("a stopped run's detail where its agent is already named", () => {
   assert.equal(stoppedDetail("node:fs:624\nError: ENOENT: no such file or directory, open 'package.json'", now), "Stopped with an error");
   assert.match(stoppedDetail("5-hour limit reached ∙ resets 3pm", now), /^Out of usage until 3\sPM$/);
   assert.equal(stoppedDetail("The folder disconnected.", now), "Stopped: The folder disconnected.");
+});
+
+test("a crew room's live words name the work: what it was asked before its first step, what came back after one (2026-12-01)", () => {
+  const told = (seq: number, body: Record<string, unknown>, lane?: string) => ev(seq, { type: "instruction", ...body } as EventBody, lane);
+  assert.equal(doingNow([told(1, { text: "@Rex check the brief's numbers\nmore" }, "r"), start(2, "r")], "r")!.text, "Starting on “check the brief's numbers”");
+  assert.equal(doingNow([told(1, { text: "x", mesh: { kind: "task", title: "Numbers: check the brief" } }, "r"), start(2, "r")], "r")!.text, "Starting on “Numbers: check the brief”");
+  // Another lane's instruction isn't its own.
+  assert.equal(doingNow([told(1, { text: "for Kit" }, "k"), start(2, "r")], "r")!.text, "Getting started");
+  const ran = [start(1), step(2, [tc("a", "run_command", { command: "npm test" })]), result(3, "a")];
+  assert.equal(doingNow(ran, "main")!.text, "Going over what npm test printed");
+  const edited = [start(1), step(2, [tc("a", "edit_file", { path: "app.ts" })]), result(3, "a")];
+  assert.equal(doingNow(edited, "main")!.text, "Checking the change to app.ts");
+  // A step with no such reading keeps the plain words.
+  const planned = [start(1), step(2, [tc("a", "update_plan", {})]), result(3, "a")];
+  assert.equal(doingNow(planned, "main")!.text, "Thinking about what to do next");
 });

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { Dive, DiveAsk, DivePage } from "../deep-dive.js";
 import type { FolderInfo } from "../runner/workspace.js";
-import { ENGINE_MODEL_INFO, ENGINE_NAMES, type EngineTool } from "../types.js";
+import { ENGINE_MODEL_INFO, ENGINE_NAMES, ungated, type EngineTool } from "../types.js";
+import { gateOpen } from "./model-gates.js";
 import { api } from "./api.js";
 import { isLocal } from "./edition.js";
 import { EngineMark } from "./BrandMarks.js";
@@ -50,7 +51,7 @@ const SMALL: Partial<Record<EngineTool, string>> = { claude: "Haiku", codex: "GP
 /** The small models' ids (deep-dive.ts DIVE_MODELS): what a question is answered with until another is picked. */
 const SMALL_ID: Partial<Record<EngineTool, string>> = { claude: "haiku", codex: "gpt-6-luna" };
 /** The models a question can be answered with: the tool's latest, as its own model menu lists them. */
-const askModels = (tool: EngineTool) => (ENGINE_MODEL_INFO[tool] ?? []).filter((m) => m.group === "Latest");
+const askModels = (tool: EngineTool) => ungated(ENGINE_MODEL_INFO[tool] ?? [], gateOpen).filter((m) => m.group === "Latest");
 const modelName = (tool: EngineTool, id?: string) => (id ? (ENGINE_MODEL_INFO[tool] ?? []).find((m) => m.id === id)?.label : undefined);
 const ASK_MODEL_KEY = "friday.deepdive.askModel";
 function askModelFor(tool: EngineTool): string {

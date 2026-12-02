@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
+import { visibleExtensionFolder } from "../chrome-link.js";
 import path from "node:path";
 import { createApp } from "../app.js";
 import { localKV } from "./kv.js";
@@ -323,6 +324,10 @@ export async function startLocal(o: { home?: string; port?: number; /** A link f
       backdrops: path.join(home, "backdrops"), // Backdrops (backdrops.ts).
       artifacts: path.join(home, "artifacts"), // The crew's artifacts (artifacts.ts).
       whatsNew, // What's new after an update (whats-new-keep.ts).
+      // Friday for Chrome's extension, put where a person can see it for Load unpacked (chrome-link.ts visibleExtensionFolder), and kept
+      // up to date where an earlier Friday put it, in its own hidden folder.
+      chrome: visibleExtensionFolder(os.homedir()),
+      chromeOld: path.join(home, "chrome-extension"),
       // The coding tools on this computer kept up to date, a while after it starts and every six hours (tool-updates.ts).
       toolUpdates: true,
     },

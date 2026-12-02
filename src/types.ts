@@ -533,7 +533,15 @@ export interface EngineModelInfo {
   blurb: string;
   /** A heading to list it under, when the list is long enough to want one. */
   group?: string;
+  /**
+   * Offered only to an account that has it: a picker lists it only once that account's own check says yes (client/model-gates.ts);
+   * smart routing never picks it (routing.ts ROUTABLE).
+   */
+  gate?: string;
 }
+
+/** A list as a picker offers it: a gated model only where its gate is open. Labels are still looked up in the whole list. */
+export const ungated = <T extends { gate?: string }>(list: readonly T[], open: (gate: string) => boolean): T[] => list.filter((m) => !m.gate || open(m.gate));
 
 /**
  * The models each CLI offers, with what each is for.
@@ -1287,7 +1295,7 @@ export type EventBody =
   | { type: "control.denied"; to: string }
   | { type: "control.released"; from: string; reason: "yield" | "disconnect" | "removed" | "revoked" }
   // Run control (human-issued)
-  | { type: "run.pause" }
+  | { type: "run.pause"; /** Friday stopped it after the person said no three times in a row: what the last no was to (app.ts goAheadAnswered). */ refused?: string }
   | { type: "run.resume" }
   | { type: "run.cancel" }
   /** Cut the current step short so queued instructions are delivered now. */
@@ -1623,6 +1631,8 @@ export type EventBody =
    * spell, with Nudge and Restart under it; `command`, when it is waiting on one it ran; `nudged`, when Friday asked it how it stands.
    */
   | { type: "run.quiet"; since: number; command?: string; nudged?: boolean }
+  /** Friday ending a crew mate's turn that went too long with nothing to show (app.ts watchQuiet): it ends as an error, tried again later. */
+  | { type: "run.stuck"; minutes: number }
   /** A go-ahead (engine.approval `id`) Friday said yes to as the person, the crew mate being trusted with its kind (Teammate.trust). */
   | { type: "goahead.trusted"; id: string; tag: string; name: string; /** Said yes for the person's go on this goal step (teammate-goals.ts GoalStep.go), not a standing trust. */ step?: string }
   /** Somebody set this lane's agent to carry on by itself at `at`: its coding tool ran out of usage and that is when it comes back. */

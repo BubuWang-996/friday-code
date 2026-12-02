@@ -55,10 +55,24 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 /** Whether this window can draw mates' screens: the desktop app, new enough. */
 export const screensOn = (): boolean => typeof window !== "undefined" && typeof window.fridayDesktop?.browser?.screen === "function";
 
+/**
+ * Screens the person put away with the × on their tab (Arun, 2026-12-01: "be able to close these or something"): out of the panel, the
+ * page kept out of sight so the mate's work on it goes on. Back when asked for (the "On screen" dot, a sign-in card) or when a closed
+ * one opens again.
+ */
+const hidden = new Set<string>();
+export const screenHidden = (key: string): boolean => hidden.has(key);
+export function hideScreen(key: string): void {
+  if (hidden.has(key)) return;
+  hidden.add(key);
+  changed();
+}
+
 /** A screen asked for, drawn by ScreenHost with this address. */
 function opened(sid: string, lane: string, url: string): void {
   const key = screenKey(sid, lane);
   const had = recs.get(key);
+  if (!had) hidden.delete(key);
   recs.set(key, had ? { ...had, at: Date.now() } : { key, sid, lane, first: url, url, title: "", busy: true, action: "open", at: Date.now() });
   changed();
   if (!had) for (const f of openers) f(sid, lane);
@@ -108,6 +122,7 @@ export function screenHeld(key: string, hold: ScreenView["hold"]): void {
 
 /** A screen closed: its page goes, and the mate's next open draws a new one. */
 export function closeScreen(key: string): void {
+  hidden.delete(key);
   if (recs.delete(key)) changed();
 }
 
@@ -176,7 +191,10 @@ export const onScreenOpened = (f: (sid: string, lane: string) => void) => (opene
 
 const showers = new Set<(sid: string, lane: string) => void>();
 /** The screen asked to be shown (the sign-in card's Open the sign-in, the "On screen" dot): the session it is in shows it. */
-export const showScreen = (sid: string, lane: string): void => showers.forEach((f) => f(sid, lane));
+export const showScreen = (sid: string, lane: string): void => {
+  if (hidden.delete(screenKey(sid, lane))) changed();
+  showers.forEach((f) => f(sid, lane));
+};
 export const onShowScreen = (f: (sid: string, lane: string) => void) => (showers.add(f), () => void showers.delete(f));
 
 // ── Drawn from the app's root ──────────────────────────────────────────────────────────────────────────────────────────────────

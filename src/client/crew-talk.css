@@ -114,3 +114,45 @@
    2026-11-17: "line up the agent to agent cards with the cards above it... like the messages"). */
 .activity-main[data-crew] .cw:not(.cw-room) { max-width: min(560px, calc(100% - 44px)); margin-left: 44px; }
 @media (max-width: 640px) { .activity-main[data-crew] .cw:not(.cw-room) { margin-left: 0; max-width: none; } }
+
+/* ── The room revamp (Arun, 2026-12-01: "make the crew rooms feel more lively and more simpler and not over crowding and properly
+   formatted messages", then "Yes, build it" of the mock). Quieter bubbles with no ring, a mate's back-to-back replies under one face,
+   the person's own words as the one dark bubble, and the room's life said at its head (TeamFaces). */
+.activity-main[data-crew] .tm-rsp :is(.rsp-say, .rsp-answer) { background: color-mix(in srgb, var(--ink) 4.5%, var(--bg)); box-shadow: none; }
+.activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble { background: var(--ink) !important; color: var(--bg) !important; box-shadow: none; border-radius: 16px 4px 16px 16px !important; padding: 9px 14px 10px !important; font-size: 14.5px; line-height: 23px; }
+.activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble :is(a, code, span) { color: inherit; }
+.activity-main[data-crew] .group.is-user:not(.human-other) .msg-bubble .tm-mention { --t: color-mix(in srgb, var(--c, var(--bg)) 34%, transparent); color: inherit; }
+
+/* A reply carrying on from the same mate's last: no face or name again, tucked up under the one before. */
+.activity-main[data-crew] .feed-item[data-cont] .tm-rsp > .rsp-avatar { visibility: hidden; height: 0; }
+.activity-main[data-crew] .feed-item[data-cont] .tm-rsp .rsp-head { display: none; }
+.activity-main[data-crew] .feed-item[data-cont] { margin-top: -14px; }
+
+/* The room's head: each face with its word, the one at work with a live dot. */
+.tm-faces[data-words] { gap: 4px; margin-left: 14px; }
+.tm-faces[data-words] .tm-faces-one { width: auto; height: 28px; gap: 6px; padding: 0 8px 0 4px; display: inline-flex; align-items: center; }
+.tm-faces-word { display: inline-flex; align-items: center; gap: 5px; color: var(--ink-3); font-size: 12.5px; line-height: 16px; white-space: nowrap; }
+.tm-faces-word b { color: var(--ink-2); font-weight: 500; }
+.tm-faces-one[data-state="waiting"] .tm-faces-word { color: var(--amber); }
+.tm-faces-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent); animation: tm-faces-pulse 1.8s var(--ease-out, ease-out) infinite; }
+@keyframes tm-faces-pulse { 50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--green) 10%, transparent); } }
+@media (max-width: 1100px) { .tm-faces[data-words] .tm-faces-word { display: none; } .tm-faces[data-words] .tm-faces-one { width: 32px; padding: 0; justify-content: center; } }
+@media (prefers-reduced-motion: reduce) { .tm-faces-dot { animation: none; } }
+/* A reply's actions (copy and the rest) on a slim row tucked under its last bubble, rather than an empty 40px one under every reply.
+   Floated beside the bubble they drew over a wide one's last line, and lifted with their parent they took a question card out of
+   the chat with them (Arun's screenshots, 2026-12-01: Sage's status reply, Ivy's Reddit question twice). */
+.activity-main[data-crew] .rsp-chat > .rsp-main :has(> .rsp-actions):not(:has(> :not(.rsp-actions))) { margin-top: 2px !important; }
+.activity-main[data-crew] .rsp-chat .rsp-actions { min-height: 24px; margin-top: 0 !important; }
+
+.activity-main[data-crew] .group.is-user:not(.human-other) { position: relative; }
+.activity-main[data-crew] .group.is-user:not(.human-other) > .msg-actions { position: absolute; right: 0; top: 100%; margin-top: 2px; }
+
+/* The crew's talk to each other as quiet lines, not cards: a card only once opened. */
+.activity-main[data-crew] .ctk-card:not([data-open]) { background: none; box-shadow: none; }
+.activity-main[data-crew] .ctk-card:not([data-open]) .ctk-line { min-height: 32px; padding-block: 4px; border-radius: 9px; }
+.activity-main[data-crew] .ctk-card:not([data-open]) .ctk-to { height: auto; padding: 0; background: none; box-shadow: none; }
+/* Hand a reply to another mate: an icon among the reply's actions, as Reply in thread is. */
+.rsp-hand { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer; }
+.rsp-hand:hover { background: var(--hover); color: var(--ink); }
+.rsp-hand svg { width: 14px; height: 14px; }
+.delivery-seen { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-4); font-size: 12px; }

@@ -1,6 +1,7 @@
 import { MAIN_LANE, type SessionEvent, type ToolCall } from "./types.js";
 import { limitHit } from "./limit-reset.js";
-import { callDoing, doingWords, draftingOf, liveWords, livePhase, type Streaming } from "./step-words.js";
+import { callDoing, doingWords, draftingOf, goingOver, liveWords, livePhase, type Streaming } from "./step-words.js";
+export { goingOver };
 
 /**
  * What an agent is doing right now, in a few words.
@@ -99,6 +100,19 @@ export interface Doing {
   steps: number;
 }
 
+/** What started a lane's run, in a line: the task's title, or the first line of what it was told. "" when there is none. */
+function askedOf(events: SessionEvent[], started: number, lane: string): string {
+  for (let i = started - 1; i >= 0 && i >= started - 40; i--) {
+    const e = events[i]!;
+    if ((e.lane ?? MAIN_LANE) !== lane || e.body.type !== "instruction") continue;
+    const b = e.body as { text?: string; mesh?: { title?: string } };
+    const line = (b.mesh?.title || (b.text ?? "").split("\n").find((l) => l.trim()) || "").replace(/^\[Friday\][^\n]*$/, "").replace(/@\S+\s*/g, "").trim();
+    return line;
+  }
+  return "";
+}
+
+
 /**
  * What a lane is doing now, or null when it is not in the middle of a run.
  *
@@ -124,7 +138,14 @@ export function doingNow(events: SessionEvent[], lane: string, /** What it is st
   // Said in the one set of words every place says them (step-words.ts liveWords): the sidebar, the side panel, the board, the reply.
   // A step it is writing out says what it is ("Writing instructions for 9 subagents"), the same words as the reply's line.
   const between = (spoke: boolean) => liveWords({ phase: livePhase(spoke, streaming), drafting: draftingOf(streaming) });
-  if (!last || last.body.type !== "agent.message") return { text: between(false), ts: mine[0]!.ts, steps: 0 };
+  // Nothing done yet: what it was asked, rather than "Getting started" or "Thinking about what to do next" (Arun, 2026-12-01: the
+  // crew room's gaps, "Yes, top five"). Its first step says itself once taken.
+  if (!last || last.body.type !== "agent.message") {
+    // Its answer already coming (no step at all) is "Writing its answer", as every other place says it, not what it was asked.
+    if (streaming === "text") return { text: between(true), ts: mine[0]!.ts, steps: 0 };
+    const asked = livePhase(false, streaming) === "drafting" ? "" : askedOf(events, started, lane);
+    return { text: asked ? `Starting on “${clip(asked, 44)}”` : between(false), ts: mine[0]!.ts, steps: 0 };
+  }
   // Its words streaming beat a step that still looks under way, as the reply's own line has it (client/run-line.tsx).
   if (streaming === "text") return { text: between(true), ts: last.ts, steps };
   const calls = last.body.toolCalls;
@@ -141,8 +162,11 @@ export function doingNow(events: SessionEvent[], lane: string, /** What it is st
     return { text: out.length > 1 ? `Waiting on ${out.length} subagents` : what ? `Waiting on a subagent: ${clip(what, 40)}` : "Waiting on a subagent", ts: last.ts, steps };
   }
   if (pick) return { text: doingWords(callDoing(pick)), ts: last.ts, steps };
-  // Everything it asked for has come back: writing its answer when its words are coming, else deciding what next.
-  return { text: between(true), ts: mine.at(-1)!.ts, steps };
+  // Everything it asked for has come back: writing its answer when its words are coming, else going over what its last step brought
+  // back ("Going over routes/orders.ts"), said off that step, rather than "Thinking about what to do next" every time.
+  const next = between(true);
+  const over = next === liveWords({ phase: "thinking" }) ? goingOver(doingWords(callDoing(calls.at(-1)!))) : "";
+  return { text: over || next, ts: mine.at(-1)!.ts, steps };
 }
 
 /**

@@ -81,3 +81,32 @@ test("another tool counts when no own model is here", async () => {
   await r.mesh.onLimit("s", "lc", NOW);
   assert.equal(r.handed[0]?.to, "lc2");
 });
+
+test("in a crew's room: a flagged mate's task goes to a mate on another provider in a folder of its own; with none, Needs you says so", async () => {
+  const { attentionIn } = await import("../src/attention.js");
+  const crew = (engines: Record<string, LaneEngine>) => {
+    const r = run(engines);
+    // A crew's room: options.team, the person driving each mate.
+    const team = { ...r.state, options: { ...r.state.options, team: true } };
+    const store = { state: async () => team, events: async () => r.events, append: async (_s: string, _a: ActorRef, body: EventBody) => (r.appended.push(body), { ok: true, seq: 99 }) };
+    const mesh = new AgentMesh(store as never, null as never, async (_sid: string, _lane: string, h: { to: string; reason: string; task: string }) => (r.handed.push(h), { ok: true as const, toName: h.to }));
+    return { ...r, team, mesh };
+  };
+  // Each mate in its own folder (~/Friday/teammates/<name>): Kit on Codex takes it all the same.
+  const r = crew({ lc: engine({ cwd: "/home/ada/Friday/teammates/Nova" }), lc2: engine({ tool: "codex", cwd: "/home/ada/Friday/teammates/Kit" }) });
+  await r.mesh.onLimit("s", "lc", NOW);
+  assert.equal(r.handed[0]?.to, "lc2");
+  assert.match(r.handed[0]!.task, /recall test/);
+  assert.ok(!r.appended.some((b) => b.type === "resume.scheduled"), "never tried on Claude again");
+  // Handed on: nothing waits on the person (projection handedOn).
+  const after = project("s", [...r.events, { seq: 9, ts: NOW, actor: ada, lane: "lc2", body: { type: "instruction", text: "Carry on", interrupt: false, handoff: { fromLane: "lc", fromName: "Claude", toName: "Kit", reason: "flagged", carried: [] } } } as SessionEvent]);
+  const driven = (s: typeof after) => ({ ...s, options: { ...s.options, team: true }, engines: r.team.engines, laneDrivers: { ...s.laneDrivers, lc: { id: ada.id, name: ada.name } } }) as never;
+  assert.equal(after.handedOn?.lc, 9);
+  assert.ok(!attentionIn(driven(after), ada.id).some((a) => a.lane === "lc" && /safeguards/.test(a.text)));
+  // Only Claude mates here: nothing handed on, and Needs you says why and what to do.
+  const none = crew({ lc: engine({ cwd: "/home/ada/Friday/teammates/Nova" }), lc2: engine({ tool: "claude", cwd: "/home/ada/Friday/teammates/Kit" }) });
+  await none.mesh.onLimit("s", "lc", NOW);
+  assert.equal(none.handed.length, 0);
+  const item = attentionIn(driven(project("s", none.events)), ada.id).find((a) => a.lane === "lc");
+  assert.match(item?.text ?? "(none)", /safeguards stopped this conversation, and no crew mate here runs on another provider: give the task to one, or put it another way/);
+});

@@ -2500,7 +2500,7 @@ test("the Captain's own lane at work, for its page: its turn's state, when it be
     tokens: 1_200,
   });
   // Between steps it says it's thinking; ended, it's idle with its last step as what it did; waiting on a go-ahead, waiting.
-  assert.equal(laneWork([...evs, res(9, "c3")], "main", { status: "running" }).activity, "Thinking about what to do next");
+  assert.equal(laneWork([...evs, res(9, "c3")], "main", { status: "running" }).activity, "Going over what npm test printed");
   assert.deepEqual([laneWork(evs, "main", { status: "idle" }).state, laneWork(evs, "main", { status: "idle" }).activity], ["idle", "Running npm test"]);
   assert.equal(laneWork(evs, "main", { status: "waiting_for_human" }).state, "waiting");
   assert.deepEqual(laneWork([], "main", undefined), { state: "idle" });

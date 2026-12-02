@@ -45,7 +45,7 @@ function ToolAccounts({ identity, tool, read, onChanged }: { identity: Identity;
             <AccountRow
               key={v.id}
               tool={tool.tool}
-              v={{ ...v, label, email: v.email ?? row.email ?? null, ...(row.loggedIn === false ? { out: "Signed out" } : {}) }}
+              v={{ ...v, label, email: v.email ?? row.email ?? (row.id === "default" ? (tool.email ?? (read && read !== "none" ? read.emails?.[tool.tool] : undefined) ?? null) : null), ...(row.loggedIn === false ? { out: "Signed out" } : {}) }}
               inUse={a.many && row.id === a.pick.id}
               page
               act={

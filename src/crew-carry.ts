@@ -3,7 +3,7 @@ import type { Redis } from "ioredis";
 import type { Visit } from "./crew-code.js";
 import { ASK_DEFAULT, bringBrief, cleanAsk, cleanCarry, finisherFrom, handBrief, laneState, ownOutcome, planCount, prsIn, rankMates, roomLine, type AskKey } from "./crew-carry-rules.js";
 import { latestPlan, leftOff } from "./left-off.js";
-import { driverOf, handedOn, runOf, type SessionState } from "./session/projection.js";
+import { boardBusy, driverOf, handedOn, meshOf, runOf, type SessionState } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
 import type { Room, Teammate } from "./teammates.js";
 import { MAIN_LANE, type SessionEvent } from "./types.js";
@@ -429,13 +429,18 @@ export function crewCarry(d: CarryDeps) {
     const who = first(nameOf(lane) || h.to);
     const run = runOf(rs, lane).status;
     const asks = !!rs.approvals[lane] || !!rs.openQuestions[lane];
+    // The room still on it after the one it went to has finished its turn: the others it gave the work to at work, tasks it gave out
+    // not reported back, or a board posted for it not through. Not "done" on the lead's first reply (crew review, 2026-12-01).
+    const others = working.filter((n) => n !== nameOf(lane));
+    const given = seq !== undefined && (Object.values(meshOf(rs).asks).some((a) => a.task && !a.reply && a.seq > seq) || (!!rs.board && boardBusy(rs) && roomEvents.some((e) => e.seq > seq && e.body.type === "board.posted")));
     const state =
       run === "running" ? (asks ? "waiting" : "working")
-      : ended?.body.type === "run.ended" ? (ended.body.outcome === "error" ? "stopped" : ended.body.outcome === "waiting" ? "waiting" : "done")
+      : ended?.body.type === "run.ended" ? (ended.body.outcome === "error" ? "stopped" : ended.body.outcome === "waiting" ? "waiting" : others.length || given ? "working" : "done")
       : seq === undefined ? "unknown"
       : "queued";
     const line =
-      state === "working" ? `${who} is working on it`
+      state === "working" && run !== "running" ? (others.length ? `${others.map(first).join(" and ")} ${others.length === 1 ? "is" : "are"} working on it` : "The room is still on it")
+      : state === "working" ? `${who} is working on it`
       : state === "waiting" ? `${who} is waiting on an answer in the room`
       : state === "done" ? `${who} is done`
       : state === "stopped" ? `${who} stopped on an error`

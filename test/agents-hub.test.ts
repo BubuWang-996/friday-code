@@ -31,7 +31,7 @@ test("a working agent: what it is doing, its plan, the time since it started; th
   assert.equal(a!.status, "working");
   assert.equal(a!.name, "Claude Code", "your own tool, by its name");
   assert.equal(hubOf(project("s", events), events, "bea").agents[0]!.name, "Ada's Claude Code", "somebody else's, with their first name");
-  assert.equal(a!.line, "Thinking about what to do next");
+  assert.equal(a!.line, "Going over what npm test printed");
   assert.deepEqual(a!.plan, { done: 1, total: 2 });
   assert.equal(a!.startedAt, 4000);
   assert.deepEqual(hub.files.map((f) => [f.path, f.adds, f.dels]), [["src/streak.js", 11, 3], ["test/streak.test.js", 19, 1]]);

@@ -77,6 +77,8 @@ export interface LimitWindow {
 /** What Cursor says about this billing cycle. */
 export interface CursorUsage {
   plan: string | null;
+  /** Who it is signed in as: the email in the editor's settings. */
+  who?: string | null;
   windows: LimitWindow[];
   /** Asked of Cursor just now, or only the plan known from its settings. */
   from: "account" | "plan";
@@ -86,6 +88,8 @@ export interface CursorUsage {
 /** What GitHub Copilot says about this month's allowance. */
 export interface CopilotUsage {
   plan: string | null;
+  /** Who it is signed in as: the GitHub login. */
+  who?: string | null;
   windows: LimitWindow[];
   /** Why it couldn't be read, when it couldn't. */
   why?: string;
@@ -118,6 +122,11 @@ export interface Limits {
   toolsReading?: EngineTool[];
   /** Each account of a tool that has more than one on this computer (accounts.ts), with its own windows. */
   accounts?: Partial<Record<AccountTool, AccountUsage[]>>;
+  /**
+   * Who each tool's own sign-in is, where the tool says (Arun, 2026-12-02: "also add account email here too", on the usage card and
+   * the Usage page's accounts): Claude Code's and Codex's email, Cursor's, and Copilot's GitHub login.
+   */
+  emails?: Partial<Record<EngineTool, string>>;
 }
 
 /** One account of a tool, as its own sign-in says: who it is, its plan and its windows. */
@@ -779,7 +788,7 @@ function cursorStateDb(): string {
 
 let sqlite: Promise<any> | null = null;
 /** The editor's sign-in and plan, read from its settings without opening them for writing. Needs node:sqlite (Node 22.13+). */
-async function cursorEditor(): Promise<{ token: string | null; plan: string | null }> {
+async function cursorEditor(): Promise<{ token: string | null; plan: string | null; who?: string | null }> {
   const name = "node:sqlite";
   sqlite ??= import(name).catch(() => null);
   const sq = await sqlite;
@@ -787,12 +796,12 @@ async function cursorEditor(): Promise<{ token: string | null; plan: string | nu
   let db: any;
   try {
     db = new sq.DatabaseSync(cursorStateDb(), { readOnly: true });
-    const rows = db.prepare("select key, value from ItemTable where key in ('cursorAuth/accessToken', 'cursorAuth/stripeMembershipType')").all() as { key: string; value: unknown }[];
+    const rows = db.prepare("select key, value from ItemTable where key in ('cursorAuth/accessToken', 'cursorAuth/stripeMembershipType', 'cursorAuth/cachedEmail')").all() as { key: string; value: unknown }[];
     const get = (k: string) => {
       const v = rows.find((r) => r.key === k)?.value;
       return typeof v === "string" ? v : v instanceof Uint8Array ? Buffer.from(v).toString("utf8") : null;
     };
-    return { token: get("cursorAuth/accessToken"), plan: get("cursorAuth/stripeMembershipType") };
+    return { token: get("cursorAuth/accessToken"), plan: get("cursorAuth/stripeMembershipType"), who: get("cursorAuth/cachedEmail") };
   } catch {
     return { token: null, plan: null };
   } finally {
@@ -869,7 +878,8 @@ function readCursor(): Promise<CursorUsage | null> {
     const [agent, editor] = await Promise.all([cursorAgentToken(), cursorEditor()]);
     const known = editor.plan ? (editor.plan[0]!.toUpperCase() + editor.plan.slice(1)).replace(/_/g, " ") : null;
     const token = usable(agent) ? agent : usable(editor.token) ? editor.token : null;
-    if (!token) return agent || editor.token || known ? { plan: known, windows: [], from: "plan", why: "Cursor's sign-in needs refreshing, which it does the next time it runs." } : null;
+    const who = editor.who ? { who: editor.who } : {};
+    if (!token) return agent || editor.token || known ? { plan: known, ...who, windows: [], from: "plan", why: "Cursor's sign-in needs refreshing, which it does the next time it runs." } : null;
     // Cursor's own server and nowhere else, as its CLI asks for /usage.
     const ask = (method: string) =>
       fetch(`https://api2.cursor.sh/aiserver.v1.DashboardService/${method}`, {
@@ -879,9 +889,9 @@ function readCursor(): Promise<CursorUsage | null> {
         signal: AbortSignal.timeout(8000),
       }).then((r) => (r.ok ? (r.json() as Promise<Record<string, any>>) : Promise.reject(new Error(String(r.status)))));
     const [usage, planInfo] = await Promise.all([ask("GetCurrentPeriodUsage").catch(() => null), ask("GetPlanInfo").catch(() => null)]);
-    if (!usage && !planInfo) return { plan: known, windows: [], from: "plan", why: "Cursor's usage didn't answer just now." };
+    if (!usage && !planInfo) return { plan: known, ...who, windows: [], from: "plan", why: "Cursor's usage didn't answer just now." };
     const got = cursorFrom(usage, planInfo);
-    return { plan: got.plan ?? known, windows: got.windows, from: got.windows.length ? "account" : "plan" };
+    return { plan: got.plan ?? known, ...who, windows: got.windows, from: got.windows.length ? "account" : "plan" };
   })().catch(() => null);
   cursorAsked = { at: Date.now(), read };
   return read;
@@ -895,7 +905,7 @@ const COPILOT_QUOTAS: [string, string][] = [
 ];
 
 /** The allowances Copilot's account endpoint lists (October 2026): each with an entitlement, how much is left, and a reset. */
-export function copilotFrom(j: Record<string, any> | null, at = Date.now()): { windows: LimitWindow[]; plan: string | null } {
+export function copilotFrom(j: Record<string, any> | null, at = Date.now()): { windows: LimitWindow[]; plan: string | null; who?: string | null } {
   const resetMs = Date.parse(String(j?.quota_reset_date_utc ?? j?.quota_reset_date ?? ""));
   const resetsAt = Number.isFinite(resetMs) ? Math.round(resetMs / 1000) : null;
   const windows = COPILOT_QUOTAS.flatMap(([kind, label]): LimitWindow[] => {
@@ -908,7 +918,7 @@ export function copilotFrom(j: Record<string, any> | null, at = Date.now()): { w
   // "free_limited_copilot", "copilot_pro_plus": the words of it.
   const sku = typeof j?.access_type_sku === "string" ? j.access_type_sku : "";
   const words = sku.replace(/^copilot_|_copilot$/g, "").replace(/^free_limited$/, "free").split("_").filter(Boolean);
-  return { windows, plan: words.length ? words.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ") : null };
+  return { windows, plan: words.length ? words.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(" ") : null, ...(typeof j?.login === "string" ? { who: j.login.slice(0, 80) } : {}) };
 }
 
 /** Asked at most every five minutes, and only on a computer where Copilot is installed and signed in. */
@@ -1028,7 +1038,19 @@ export async function readLimits(opts: { askClaude?: boolean } = {}): Promise<Li
     tools,
     ...(askClaude && stillReading().length ? { toolsReading: stillReading() } : {}),
     ...(Object.keys(accounts).length ? { accounts } : {}),
+    ...(await signedInAs(cursor, copilot).then((e) => (Object.keys(e).length ? { emails: e } : {}), () => ({}))),
   };
+}
+
+/** Who each tool's own sign-in is, read beside it: never its token. */
+async function signedInAs(cursor: CursorUsage | null, copilot: CopilotUsage | null): Promise<Partial<Record<EngineTool, string>>> {
+  const out: Partial<Record<EngineTool, string>> = {};
+  const [claude, codex] = await Promise.all([accountEmail("claude", null).catch(() => null), accountEmail("codex", null).catch(() => null)]);
+  if (claude) out.claude = claude;
+  if (codex) out.codex = codex;
+  if (cursor?.who) out.cursor = cursor.who;
+  if (copilot?.who) out.copilot = copilot.who;
+  return out;
 }
 
 const claudeWindow = (w: ClaudeLimit): LimitWindow => ({

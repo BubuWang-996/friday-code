@@ -444,6 +444,9 @@ async function callHostNow(method: string, params: Record<string, unknown> = {},
             source: bin ? (isClaudeAppBundled(bin) ? "claude-app" : "cli") : null,
             ...(app ? { app: true } : {}),
             ...(unavailable ? { unavailable } : {}),
+            // Who its own sign-in is (Arun, 2026-12-02: "display the account email as well in the usage limits and accounts"), for a
+            // tool with one account too: two accounts list theirs in `accounts`.
+            ...(bin && hasAccounts(t) && loggedIn !== false ? await orElse(() => accountEmail(t as Parameters<typeof accountEmail>[0], null).then((e) => (e ? { email: e } : {})), {}) : {}),
             ...accounts,
           };
         }),

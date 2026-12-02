@@ -315,6 +315,17 @@ export function needsIn(state: SessionState, events: SessionEvent[], me: string,
         act: { do: "say", sid: state.id, lane },
       });
     }
+    // Stopped after you said no three times in a row (app.ts goAheadAnswered): what it was refused, and Carry on without it, or your
+    // own words on how to go on (crew review, 2026-12-01: it sat stopped, seen nowhere).
+    const refused = state.refusedStop?.[lane];
+    if (refused && state.stopped?.[lane] === refused.seq && run.status !== "running") {
+      const what = refused.item ? ` · last: \`${refused.item.length > 80 ? `${refused.item.slice(0, 79)}…` : refused.item}\`` : "";
+      const go = "Carry on with the rest of the task, without what I said no to.";
+      out.push({
+        need: { ...base({ seq: refused.seq, lane }, "stopped", who, `Stopped after you said no three times in a row${what}`), choices: [{ label: "Carry on without it", value: go }], free: true, suggestion: { answer: go, reason: "It goes on with everything else, leaving out what you refused.", by: "rule" } },
+        act: { do: "say", sid: state.id, lane },
+      });
+    }
     // Out of usage, nothing carried it on and nothing will pick it up: carry on when it resets, or leave it.
     if (run.status === "error" && !state.resumes[lane] && stillLimited(events, lane, now)) {
       const end = events.findLast((e) => e.body.type === "run.ended" && (e.lane ?? MAIN_LANE) === lane);

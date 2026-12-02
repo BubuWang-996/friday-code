@@ -30,6 +30,8 @@ export interface LocalTool {
   /** Its look on that computer failed or ran out of time (runner/tool-probe.ts): not known to be there or not. */
   unknown?: true;
   /** Its accounts on that computer, when it has more than one (Claude Code, Codex: runner/accounts.ts). */
+  /** Who its own sign-in is, where the tool keeps that (Claude Code, Codex). */
+  email?: string;
   accounts?: { id: string; label: string; loggedIn: boolean | null; out?: boolean; outUntil?: number | null; /** The one new sessions start on (accounts.ts preferredAccount). */ preferred?: true; /** Who it is signed in as. */ email?: string }[];
 }
 

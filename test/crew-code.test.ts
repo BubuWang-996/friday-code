@@ -375,3 +375,37 @@ test("keep this going to a crew room: posted there as the person's message to it
   assert.deepEqual(last?.body.type === "crew.handed.room.back" ? [last.body.room, last.body.how] : [], [r.id, "gone"]);
   assert.equal((await call(`/api/sessions/code1/keep-going?roomStatus=${r.id}`)).status, 404);
 });
+
+test("work handed to a room isn't done on its lead's first reply: the room is on it while what the lead gave out is still being done", async (t) => {
+  const { app, home, send } = await local(t);
+  await send("/api/teammates", "POST", { name: "Kit", tool: "claude", folder: path.join(home, "Kit") });
+  const both = (await send("/api/teammates", "POST", { name: "Ivy", tool: "claude", folder: path.join(home, "Ivy") })).body.teammates;
+  const kit = both.find((m) => m.name === "Kit")!;
+  const ivy = both.find((m) => m.name === "Ivy")!;
+  const room = await fetch(`${app.url}/api/teammates/rooms`, { method: "POST", headers: { "Content-Type": "application/json", "x-friday-local": "1" }, body: JSON.stringify({ name: "Launch", members: [kit.id, ivy.id] }) }).then((r) => r.json() as Promise<{ room: string; rooms: { id: string; sid: string; lanes: Record<string, string> }[] }>);
+  const r = room.rooms.find((x) => x.id === room.room)!;
+  const call = async <T,>(url: string, method = "GET", body?: unknown) => {
+    const res = await fetch(`${app.url}${url}`, { method, headers: { "Content-Type": "application/json", "x-friday-local": "1" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: res.status, body: (await res.json()) as T & { error?: string } };
+  };
+  type Now = { state: string; line: string };
+  const now = async () => ((x) => [x.state, x.line])((await call<Now>(`/api/sessions/code1/keep-going?roomStatus=${r.id}`)).body);
+  const handed = await call<{ room: { id: string } }>("/api/sessions/code1/keep-going", "POST", { room: r.id, note: "draft the launch posts" });
+  assert.equal(handed.status, 200, handed.body.error);
+  const lead = r.lanes[kit.id]!;
+  const mate = r.lanes[ivy.id]!;
+  const posted = (await app.store.events(r.sid)).findLast((e) => e.body.type === "instruction" && e.lane === lead)!;
+  const bot = (name: string) => ({ id: "engine:local", name, kind: "agent" as const });
+  // Kit gives Ivy a piece and finishes its own turn.
+  await app.store.append(r.sid, bot("Kit"), { type: "run.started", causedBy: posted.seq } as EventBody, { lane: lead });
+  const task = await app.store.append(r.sid, { id: "agent", name: "Kit", kind: "agent" }, { type: "instruction", text: "Draft the r/opensource post", interrupt: false, mesh: { id: "t1", kind: "task", fromLane: lead, fromName: "Kit", toName: "Ivy", hop: 1, by: null } } as EventBody, { lane: mate });
+  await app.store.append(r.sid, bot("Kit"), { type: "agent.message", text: "Ivy has the r/opensource post.", toolCalls: [] } as EventBody, { lane: lead });
+  await app.store.append(r.sid, bot("Kit"), { type: "run.ended", outcome: "done" }, { lane: lead });
+  assert.deepEqual(await now(), ["working", "The room is still on it"], "not done on the lead's first reply");
+  await app.store.append(r.sid, bot("Ivy"), { type: "run.started", causedBy: (task as { seq: number }).seq } as EventBody, { lane: mate });
+  assert.deepEqual(await now(), ["working", "Ivy is working on it"]);
+  // Ivy's report back: the room is through.
+  await app.store.append(r.sid, bot("Ivy"), { type: "mesh.replied", id: "t1", fromLane: mate, fromName: "Ivy", toLane: lead, toName: "Kit", text: "Drafted." } as EventBody, { lane: lead });
+  await app.store.append(r.sid, bot("Ivy"), { type: "run.ended", outcome: "done" }, { lane: mate });
+  assert.deepEqual(await now(), ["done", "Kit is done"]);
+});

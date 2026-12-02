@@ -58,6 +58,22 @@ test("the watchdog: a crew mate quiet mid-turn is said once and nudged once; one
   assert.deepEqual(nudges.map((e) => e.lane), [lane("Sage")], "only the one not waiting on a command is asked");
   await app.teammates.quiet(Date.now() + 14 * 60_000);
   assert.equal((await app.store.events(sid)).filter((e) => e.body.type === "run.quiet").length, 2, "once a quiet spell");
+  assert.match(nudges[0]!.body.type === "instruction" ? nudges[0]!.body.text : "", /If you are stuck, wrap up: say in one line where it stands and what's left, and end the turn/);
+
+  // Still nothing to show (Arun, 2026-12-01: "fix this now"): ended as an error at 40 minutes, a command at 90, once; never while it
+  // waits on a Friday tool.
+  await app.store.append(sid, bot("Sage"), { type: "agent.message", text: "", toolCalls: [{ id: "w1", name: "mcp__friday__wait_for_agent", arguments: "{}" }] }, { lane: lane("Sage") });
+  await app.teammates.quiet(Date.now() + 45 * 60_000);
+  assert.equal((await app.store.events(sid)).filter((e) => e.body.type === "run.stuck").length, 0, "waiting on a Friday tool, and a command under 90 minutes");
+  await app.store.append(sid, bot("Sage"), { type: "tool.result", callId: "w1", name: "mcp__friday__wait_for_agent", output: "Kit finished.", isError: false }, { lane: lane("Sage") });
+  await app.teammates.quiet(Date.now() + 41 * 60_000);
+  const stuck = (await app.store.events(sid)).filter((e) => e.body.type === "run.stuck");
+  assert.deepEqual(stuck.map((e) => e.lane), [lane("Sage")]);
+  assert.ok(stuck[0]!.body.type === "run.stuck" && stuck[0]!.body.minutes >= 40);
+  await app.teammates.quiet(Date.now() + 50 * 60_000);
+  assert.equal((await app.store.events(sid)).filter((e) => e.body.type === "run.stuck" && e.lane === lane("Sage")).length, 1, "once for this silence");
+  await app.teammates.quiet(Date.now() + 91 * 60_000);
+  assert.deepEqual((await app.store.events(sid)).filter((e) => e.body.type === "run.stuck").map((e) => e.lane), [lane("Sage"), lane("Ivy")], "a command at 90");
 });
 
 test("trust that grows: a go-ahead of a kind its crew mate is trusted with is said yes to, with a receipt; another kind still waits", async (t) => {

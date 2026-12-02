@@ -125,9 +125,26 @@ export function livePhase(spoke: boolean, streaming: Streaming): LivePhase {
 }
 
 /** A working agent's words: its step under way, else where it is between steps (LIVE_WORDS). The one wording every place reads. */
-export function liveWords(a: { doing?: { name: string; target?: string } | undefined; phase?: LivePhase | undefined; drafting?: string | undefined }): string {
-  return a.doing ? doingWords(a.doing) : a.phase === "drafting" && a.drafting ? a.drafting : LIVE_WORDS[a.phase ?? "starting"];
+export function liveWords(a: { doing?: { name: string; target?: string } | undefined; phase?: LivePhase | undefined; drafting?: string | undefined; /** Its last step, back: said as it going over what came back while it thinks (goingOver). */ over?: { name: string; target?: string } | undefined }): string {
+  if (a.doing) return doingWords(a.doing);
+  if (a.phase === "drafting" && a.drafting) return a.drafting;
+  const over = a.phase === "thinking" && a.over ? goingOver(doingWords(a.over)) : "";
+  return over || LIVE_WORDS[a.phase ?? "starting"];
 }
+
+/** A step it took, said as it going over what came back: "Reading a.ts" is "Going over a.ts". "" when that wouldn't read right. */
+export function goingOver(step: string): string {
+  const m = /^(?:Reading|Looking at|Opening) (.+)$/.exec(step);
+  if (m) return `Going over ${m[1]}`;
+  const r = /^Running (.+)$/.exec(step);
+  if (r) return `Going over what ${r[1]} printed`;
+  const q = /^Searching (?:the code|the web) for (.+)$/.exec(step);
+  if (q) return `Going over the results for ${q[1]}`;
+  const ed = /^(?:Editing|Changing|Updating|Writing to|Creating) (.+)$/.exec(step);
+  if (ed) return `Checking the change to ${ed[1]}`;
+  return "";
+}
+
 
 /**
  * A step a coding tool is still writing out, in words, from its tool's name and the part of its input streamed so far (Arun,

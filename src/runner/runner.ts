@@ -155,12 +155,12 @@ type ServerMsg =
    * `system`: what the lane's next turn will be told besides its instruction, so the CLI can be started before it comes.
    * `effort`: the lane's level (see laneEffort), so that CLI is started with the flag the first turn will carry.
    */
-  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps }
+  | { kind: "attached"; lane: string; laneName: string; imported?: boolean; system?: string; effort?: string; /** This server acknowledges turn ends (`turn.ack`): keep each until it does. */ acks?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
   /** A turn's end the server has heard: it needn't be said again after a reconnect. */
   | { kind: "turn.ack"; id: string }
   /** An approval carries what was asked, read back from the log: the runner that asked may not be the one that hears the answer. */
   /** `command`: the message as typed when it is a lone `/command`, which the tool's own (see ownCommand) is used as instead. */
-  | { kind: "turn"; id: string; prompt: string; system: string; attachments?: Attachment[]; approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }; command?: string; /** The model an Auto lane runs this turn on (routing.ts), and how hard it thinks, for a tool that takes that. */ model?: string; effort?: string; /** The most this turn may do: someone other than the host's, on a lane switched automatically (capMode). */ mode?: EngineMode; /** This turn starts a run: take its checkpoint before the tool hears it, and say it (see turnCheckpoint). */ checkpoint?: boolean; /** Handed back after a dropped connection: the turn a runner before this one may still have running (see adopt). */ again?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps }
+  | { kind: "turn"; id: string; prompt: string; system: string; attachments?: Attachment[]; approval?: { id: string; approve: boolean; scope?: "commands" | "turn"; items?: string[] }; command?: string; /** The model an Auto lane runs this turn on (routing.ts), and how hard it thinks, for a tool that takes that. */ model?: string; effort?: string; /** The most this turn may do: someone other than the host's, on a lane switched automatically (capMode). */ mode?: EngineMode; /** This turn starts a run: take its checkpoint before the tool hears it, and say it (see turnCheckpoint). */ checkpoint?: boolean; /** Handed back after a dropped connection: the turn a runner before this one may still have running (see adopt). */ again?: boolean; /** A crew mate's apps (mate-apps.ts): its tool is handed only those. Absent: every app. */ apps?: MateApps; /** A crew mate in the Crew room or a room. */ crew?: boolean }
   | { kind: "stop"; reason: string }
   /** A message for the turn running now, to read at its next step (Parser.steer); answered with `steer.result`. */
   | { kind: "steer"; id: string; text: string }
@@ -579,6 +579,8 @@ export class Runner {
   private readonly connKey = randomBytes(5).toString("hex");
   /** A crew mate's apps, as its last turn said (mate-apps.ts); undefined is every app, as for anyone who isn't a crew mate. */
   private apps: MateApps | undefined;
+  /** A crew mate in the Crew room or a room (hub.ts mateCrew): its Claude Code is started without Claude in Chrome. */
+  private crew = false;
   /** Of the servers given it, how each is held to its level, as read for its last turn: what appRefusal checks a call against. */
   private held: Record<string, Held> | null = null;
   /** Friday's own MCP server for this lane's tool, through which it talks to the other agents in the session (friday-mcp.ts). */
@@ -894,6 +896,7 @@ export class Runner {
           system = m.system;
           effort = m.effort;
           this.apps = m.apps;
+          this.crew = m.crew === true;
           this.work = workAsked(m);
           // Begun here, before anything else can run, so no turn starts ahead of it.
           if (o.include) this.included = o.include().catch(() => {});
@@ -1255,13 +1258,16 @@ export class Runner {
     this.held = mate?.held ?? null;
     const own = mate && tool === "claude" ? Object.keys(await claudeCodeServers().catch(() => ({}))) : [];
     const deny = mate ? claudeDenied(mate.held, own) : [];
+    // A crew mate has the person's Chrome through Friday's own chrome tool: Claude in Chrome, which Claude Code loads by itself and
+    // which the mates kept reaching for and finding unconnected, is taken from it (Arun, 2026-12-01).
+    if (this.crew && tool === "claude") deny.push("mcp__claude-in-chrome");
     const servers = mate?.servers ?? all;
     const codexOff = mate && tool === "codex" ? await codexOwnServers() : [];
     if (!servers.length && !deny.length && !codexOff.length) return void (this.conns = null);
     const codex = tool === "codex" ? codexMount(servers, mate?.held, codexOff) : { args: [], env: {} };
     // Named for what it holds too, for a crew mate: a kept Claude Code is used again only while it is started the same way, and the
     // same file name with other servers in it would have kept the one started with the old ones.
-    const key = mate ? `${this.connKey}-${createHash("sha1").update(JSON.stringify(mate.held)).digest("hex").slice(0, 8)}` : this.connKey;
+    const key = mate || deny.length ? `${this.connKey}-${createHash("sha1").update(JSON.stringify([mate?.held ?? null, deny])).digest("hex").slice(0, 8)}` : this.connKey;
     const claudeFile = tool === "claude" ? await claudeMountFile(servers, key).catch(() => null) : null;
     const amp = Object.fromEntries(servers.map((m) => [m.name, m.transport === "stdio" ? { command: m.command, args: m.args ?? [], env: m.env ?? {} } : { url: m.url, headers: m.headers ?? {} }]));
     this.conns = {
@@ -1462,6 +1468,7 @@ export class Runner {
       ...(this.acpMcp.length || (this.friday && acpTool) || (this.conns && acpTool) ? { acpMcp: [...this.acpMcp, ...(this.friday && acpTool ? [acpEntry(this.friday.spec)] : []), ...(this.conns && acpTool ? this.conns.acp : [])] } : {}),
       ...(this.friday ? { friday: this.friday.spec } : {}),
       ...(this.conns ? { connections: this.conns.spec } : {}),
+      ...(this.crew ? { crew: true } : {}),
       ...(this.skipFlags.size ? { skip: [...this.skipFlags] } : {}),
       ...(this.work ? { work: true } : {}),
     };
@@ -1897,6 +1904,7 @@ export class Runner {
     this.work = workAsked(m);
     // A server from before apps per crew mate never says; one that does says every turn (undefined: every app).
     this.apps = m.apps;
+    this.crew = m.crew === true;
     await this.shadowReady;
     await this.included;
     // A lent folder has no CLI to hand a turn to. The server doesn't send one —

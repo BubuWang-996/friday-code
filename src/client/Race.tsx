@@ -2,7 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { commandFailed, receiptOf, type Receipt } from "../receipt.js";
 import { scoreMany, type Racer as Attempt } from "../race-score.js";
 import { usageReport } from "../usage-report.js";
-import { MAIN_LANE, ENGINE_NAMES, ENGINE_MODEL_INFO, type DiffFile, type EngineTool, type SessionEvent } from "../types.js";
+import { MAIN_LANE, ENGINE_NAMES, ENGINE_MODEL_INFO, ungated, type DiffFile, type EngineTool, type SessionEvent } from "../types.js";
+import { gateOpen } from "./model-gates.js";
 import { runOf, type SessionState } from "../session/projection.js";
 import type { Member } from "../types.js";
 import { Icon } from "./icons.js";
@@ -41,7 +42,7 @@ interface Pick {
   tool: Racer;
   model: string;
 }
-const modelsOf = (r: Racer) => (r === "friday" ? [] : (ENGINE_MODEL_INFO[r] ?? []).filter((m) => m.group !== "Auto"));
+const modelsOf = (r: Racer) => (r === "friday" ? [] : ungated(ENGINE_MODEL_INFO[r] ?? [], gateOpen).filter((m) => m.group !== "Auto"));
 const modelLabel = (r: Racer, id: string) => modelsOf(r).find((m) => m.id === id)?.label ?? id;
 
 export function raceLanes(state: SessionState): { id: string; name: string }[] {

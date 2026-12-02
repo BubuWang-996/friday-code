@@ -1,5 +1,6 @@
 import { cloneElement, isValidElement, lazy, Suspense, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { ACCOUNT_TOOLS, AccountList } from "./Accounts.js";
+import { ACCOUNT_TOOLS, AccountList, AccountRows } from "./Accounts.js";
+import { Meters, ToolsSummary, toolMeters, whoOf } from "./tool-meters.js";
 import { ToolUpdateButton, useToolUpdates } from "./tool-updates.js";
 import { ENGINE_NAMES, ENGINE_TOOLS, type EngineTool } from "../types.js";
 
@@ -485,74 +486,88 @@ export function MachineBadge({ identity, machine, refresh, inline = false, welco
           )}
         </div>}
         {here && part === "computer" ? null : here && part === "tools" ? (
-          <>
-            <ul className="mb-tools">
-              {shown.here.map((tool) => (
-                <ToolRow
-                  {...(part === "tools" ? { settings: true, left: left(tool) } : {})}
-                  key={tool}
-                  tool={tool}
-                  found={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? null}
-                  onRecheck={refresh}
-                  accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? { tool, name: "", path: null, loggedIn: null, source: null }} onChanged={refresh} /> : undefined}
-                  busy={step === "signing" && acting?.tool !== tool}
-                  acting={acting?.tool === tool ? acting.what : null}
-                  justIn={justIn === tool}
-                  {...(signInUrl && signInTool === tool ? { loginUrl: signInUrl } : {})}
-                  {...(signInCmd && signInTool === tool ? { loginCmd: signInCmd } : {})}
-                  {...(signInBrowser && signInTool === tool ? { loginPage: true } : {})}
-                  {...(signInShell && signInTool === tool ? { loginShell: signInShell, onOutside: () => void signIn(tool, true), onShellEnd: () => void verify(tool) } : {})}
-                  {...(signInTool === tool && signInVerify && signInCmd ? { onDone: () => void verify(tool) } : {})}
-                  {...(signInTool === tool && signInBrowser ? { onPaste: (url: string) => pasteBack(tool, url) } : {})}
-                  {...(checking && signInTool === tool ? { checking: true } : {})}
-                  installing={installing === tool}
-                  onInstall={() => setInstalling(installing === tool ? "" : tool)}
-                  onRunInstall={() => hostApi<{ opened: boolean; command: string }>(identity, "/api/runner/install", { method: "POST", body: JSON.stringify({ tool }) })}
-                  onSignIn={() => void signIn(tool)}
-                  onSignOut={(thenIn) => void signOut(tool, thenIn)}
-                  onCancel={() => cancelSignIn(tool)}
-                  {...(tool === "acp" ? { acpLine, acpNote, onSetCommand: setCommand, registry } : {})}
-                />
-              ))}
-            </ul>
-            {shown.away.length > 0 && (
-              <section className="mb-away" aria-label="More coding tools">
-                <header className="mb-away-head">
-                  <h3>More coding tools</h3>
-                  <p>Friday works with these too. Install one, and it's listed above, ready to sign in.</p>
-                </header>
-                <ul className="mb-tools">
-                  {shown.away.map((tool) => (
-                    <ToolRow
-                      {...(part === "tools" ? { settings: true, left: left(tool) } : {})}
-                      key={tool}
-                      tool={tool}
-                      found={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? null}
-                      onRecheck={refresh}
-                      accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? { tool, name: "", path: null, loggedIn: null, source: null }} onChanged={refresh} /> : undefined}
-                      busy={step === "signing" && acting?.tool !== tool}
-                      acting={acting?.tool === tool ? acting.what : null}
-                      justIn={justIn === tool}
-                      {...(signInUrl && signInTool === tool ? { loginUrl: signInUrl } : {})}
-                  {...(signInCmd && signInTool === tool ? { loginCmd: signInCmd } : {})}
-                  {...(signInBrowser && signInTool === tool ? { loginPage: true } : {})}
-                  {...(signInShell && signInTool === tool ? { loginShell: signInShell, onOutside: () => void signIn(tool, true), onShellEnd: () => void verify(tool) } : {})}
-                  {...(signInTool === tool && signInVerify && signInCmd ? { onDone: () => void verify(tool) } : {})}
-                  {...(signInTool === tool && signInBrowser ? { onPaste: (url: string) => pasteBack(tool, url) } : {})}
-                  {...(checking && signInTool === tool ? { checking: true } : {})}
-                      installing={installing === tool}
-                      onInstall={() => setInstalling(installing === tool ? "" : tool)}
-                      onRunInstall={() => hostApi<{ opened: boolean; command: string }>(identity, "/api/runner/install", { method: "POST", body: JSON.stringify({ tool }) })}
-                      onSignIn={() => void signIn(tool)}
-                      onSignOut={(thenIn) => void signOut(tool, thenIn)}
-                      onCancel={() => cancelSignIn(tool)}
-                      {...(tool === "acp" ? { acpLine, acpNote, onSetCommand: setCommand, registry } : {})}
-                    />
-                  ))}
-                </ul>
-              </section>
-            )}
-          </>
+          (() => {
+            // Settings › Coding tools, design A (Arun, 2026-12-02: "more User focused also display the account email as well in the
+            // usage limits and accounts"): three cards saying how it stands; the tools with several accounts, a card each with a
+            // row per account; the other tools signed in, one row each with who it is and its limits; the rest as tiles to install.
+            const foundOf = (tool: EngineTool) => tools.find((x) => x.tool === tool) ?? machine.tools.find((x) => x.tool === tool) ?? null;
+            const rowProps = (tool: EngineTool) => ({
+              settings: true,
+              key: tool,
+              tool,
+              found: foundOf(tool),
+              onRecheck: refresh,
+              busy: step === "signing" && acting?.tool !== tool,
+              acting: acting?.tool === tool ? acting.what : null,
+              justIn: justIn === tool,
+              ...(signInUrl && signInTool === tool ? { loginUrl: signInUrl } : {}),
+              ...(signInCmd && signInTool === tool ? { loginCmd: signInCmd } : {}),
+              ...(signInBrowser && signInTool === tool ? { loginPage: true } : {}),
+              ...(signInShell && signInTool === tool ? { loginShell: signInShell, onOutside: () => void signIn(tool, true), onShellEnd: () => void verify(tool) } : {}),
+              ...(signInTool === tool && signInVerify && signInCmd ? { onDone: () => void verify(tool) } : {}),
+              ...(signInTool === tool && signInBrowser ? { onPaste: (url: string) => pasteBack(tool, url) } : {}),
+              ...(checking && signInTool === tool ? { checking: true } : {}),
+              installing: installing === tool,
+              onInstall: () => setInstalling(installing === tool ? "" : tool),
+              onRunInstall: () => hostApi<{ opened: boolean; command: string }>(identity, "/api/runner/install", { method: "POST", body: JSON.stringify({ tool }) }),
+              onSignIn: () => void signIn(tool),
+              onSignOut: (thenIn: boolean) => void signOut(tool, thenIn),
+              onCancel: () => cancelSignIn(tool),
+              ...(tool === "acp" ? { acpLine, acpNote, onSetCommand: setCommand, registry } : {}),
+            });
+            const asTool = (tool: EngineTool): LocalTool => foundOf(tool) ?? { tool, name: "", path: null, loggedIn: null, source: null };
+            const several = shown.here.filter((t) => ACCOUNT_TOOLS.includes(t) && (foundOf(t)?.accounts?.length ?? 0) > 1 && foundOf(t)?.loggedIn !== false);
+            const single = shown.here.filter((t) => !several.includes(t));
+            return (
+              <>
+                <ToolsSummary tools={shown.here.map(asTool)} limits={limitsRead} />
+                {several.length > 0 && (
+                  <section className="cdt-sec" aria-label="Tools with several accounts">
+                    <h3 className="cdt-lbl">
+                      Tools with several accounts <span>Pick which one new sessions use</span>
+                    </h3>
+                    {several.map((tool) => (
+                      <div key={tool} className="cdt-card">
+                        <ul className="mb-tools">
+                          <ToolRow {...rowProps(tool)} who={`${foundOf(tool)?.accounts?.length ?? 0} accounts`} quiet />
+                        </ul>
+                        <AccountRows identity={identity} tool={asTool(tool)} onChanged={refresh} />
+                      </div>
+                    ))}
+                  </section>
+                )}
+                {single.length > 0 && (
+                  <section className="cdt-sec" aria-label="Coding tools on this computer">
+                    <h3 className="cdt-lbl">{several.length ? "More tools on this computer" : "On this computer"}</h3>
+                    <div className="cdt-card">
+                      <ul className="mb-tools cdt-list">
+                        {single.map((tool) => (
+                          <ToolRow
+                            {...rowProps(tool)}
+                            who={whoOf(asTool(tool), limitsRead)}
+                            meters={<Meters list={toolMeters(limitsRead, tool)} />}
+                            accounts={ACCOUNT_TOOLS.includes(tool) ? <AccountList identity={identity} tool={asTool(tool)} onChanged={refresh} /> : undefined}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  </section>
+                )}
+                {shown.away.length > 0 && (
+                  <section className="cdt-sec" aria-label="More coding tools">
+                    <h3 className="cdt-lbl">
+                      More coding tools <span>Install one and it shows up above, ready to sign in</span>
+                    </h3>
+                    <ul className="mb-tools cdt-grid">
+                      {shown.away.map((tool) => (
+                        <ToolRow {...rowProps(tool)} />
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </>
+            );
+          })()
         ) : here ? (
           <ul className="mb-tools">
             {[...shown.here, ...(moreTools ? shown.away : [])].map((tool) => (
@@ -852,7 +867,16 @@ function ToolRow({
   accounts,
   settings = false,
   left,
+  who,
+  meters,
+  quiet = false,
 }: {
+  /** Settings › Coding tools: who it is signed in as (its email or login, and plan), under its name once signed in. */
+  who?: string;
+  /** Settings › Coding tools: its limits as bars, beside it once signed in. */
+  meters?: ReactNode;
+  /** A card's head over its accounts: no state line nor actions of its own, the accounts below have them. */
+  quiet?: boolean;
   /** Settings › Coding tools: a tool not here says what it is, under its name, in place of "Not installed". */
   settings?: boolean;
   /** How much of its limit is left, said after "Signed in". */
@@ -961,23 +985,27 @@ function ToolRow({
       {state === "in" && !acting && !justIn && left && <span className="mb-tool-left"> · {left}</span>}
     </span>
   );
+  // Settings › Coding tools: once signed in, who it is in place of "Signed in" (or "Signed in" when the tool doesn't say).
+  const whoLine = settings && who !== undefined && state === "in" && !acting && !justIn ? <span className="mb-tool-state cdt-who-line">{who || word}</span> : null;
   // A tool with accounts of its own says "Signed in" between its "+ Account" and its ⋯ (Arun, 2026-11-19: "swap the placement of
   // the +account and signed in"), so every tool's "Signed in" sits in one column, just before the row's ⋯.
   const stateInAccounts = state === "in" && !acting && isValidElement(accounts);
   return (
-    <li ref={row} className={`mb-tool ${state} ${acting ? "acting" : ""} ${justIn ? "just-in" : ""}`}>
+    <li ref={row} className={`mb-tool ${state} ${acting ? "acting" : ""} ${justIn ? "just-in" : ""}${meters ? " cdt-row" : ""}${quiet ? " cdt-head" : ""}`}>
       <span className="mb-tool-line">
         <span className="mb-tool-mark">
           <EngineMark tool={tool} size={18} />
         </span>
         <span className="mb-tool-id">
           <span className="mb-tool-name">{name}</span>
-          {!stateInAccounts && stateText}
+          {quiet ? whoLine : whoLine ?? (!stateInAccounts && stateText)}
         </span>
       </span>
+      {meters && state === "in" && !acting && !quiet && meters}
 
       {/* A newer version of it is out: Update, the way it was installed (tool-updates.tsx). */}
       {!acting && (state === "in" || state === "out" || state === "unknown") && <ToolUpdateButton tool={tool} />}
+      {quiet ? null : <>
       {acting === "in" ? (
         // Waiting on the person, in another window: the way out of that is here, beside the wait.
         <button type="button" className="btn ghost small mb-tool-go" onClick={onCancel}>
@@ -1022,7 +1050,8 @@ function ToolRow({
         />
       ) : null}
 
-      {stateInAccounts ? cloneElement(accounts as ReactElement<{ state?: ReactNode }>, { state: stateText }) : state === "in" && !acting && accounts}
+      {stateInAccounts ? cloneElement(accounts as ReactElement<{ state?: ReactNode }>, { state: whoLine ? null : stateText }) : state === "in" && !acting && accounts}
+      </>}
       {(loginCmd || loginShell || loginUrl || loginPage) && (
         // Only while a sign-in waits, so its own chunk (SignInNotes.tsx), loaded then: the first screen doesn't carry it.
         <Suspense fallback={null}>

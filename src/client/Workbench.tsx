@@ -47,7 +47,7 @@ import { listYield, rowLeftWithList } from "./list-yield.js";
 import { isWorkSid } from "./WorkMode.js";
 import { openArtifact } from "./artifact-open.js";
 import { closeCanvas, useCanvas } from "./canvas-open.js";
-import { onScreenNow, onShowScreen, screensOn, useScreens } from "./screen-store.js";
+import { hideScreen, onScreenNow, onShowScreen, screenHidden, screensOn, useScreens } from "./screen-store.js";
 
 /**
  * The workbench: everything a coding run produced, behind one set of tabs.
@@ -469,7 +469,7 @@ export function Workbench({
   // Each crew mate's screen while it has one (MateScreen.tsx; Arun, 2026-11-30, the crew powers: "4 · A screen you can watch"): in its
   // own chat its own, in a room each mate's of the room, a tab each. The desktop app's only.
   const allScreens = useScreens();
-  const screenRecs = screensOn() ? allScreens.filter((r) => r.sid === sid && (mateHere ? r.lane === lane : !!state.options.team && !mateHere)) : [];
+  const screenRecs = screensOn() ? allScreens.filter((r) => r.sid === sid && !screenHidden(r.key) && (mateHere ? r.lane === lane : !!state.options.team && !mateHere)) : [];
   const [screenPick, setScreenPick] = useState<string | null>(null);
   // Asked to show one mate's (its sign-in card), that one's tab.
   useEffect(() => onShowScreen((s2, l) => s2 === sid && setScreenPick(l)), [sid]);
@@ -954,6 +954,9 @@ export function Workbench({
                     <button type="button" role="tab" aria-selected={on} className="bench-tab-btn" onClick={() => (setScreenPick(r.lane), onPick?.("screen"))}>
                       {onScreenNow(r) ? <i className="bench-tab-live" aria-label="live" /> : <Icon name="webBrowser" size={13} />}
                       <span className="bench-tab-name">{who}'s screen</span>
+                    </button>
+                    <button type="button" className="bench-tab-x" aria-label={`Close ${who}'s screen`} title="Close: its page keeps going out of sight" onClick={() => (hideScreen(r.key), on && onPick?.(roomHere ? "room" : "mate"))}>
+                      <Icon name="x" size={11} />
                     </button>
                   </span>
                 );

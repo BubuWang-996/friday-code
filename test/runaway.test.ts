@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CIRCLE_EDITS, MAX_FAILURES, SAME_CALL, runawayIn, runawayText } from "../src/runaway.js";
+import { CIRCLE_EDITS, MAX_FAILURES, SAME_CALL, runawayIn, runawaySteer, runawayText } from "../src/runaway.js";
 import type { EventBody, SessionEvent } from "../src/types.js";
 
 let seq = 0;
@@ -63,10 +63,13 @@ test("the same call with the same arguments over and over, nothing changed betwe
     for (let i = 0; i < SAME_CALL + 4; i++) watch.push(ev({ type: "agent.message", text: "", toolCalls: [{ id: `w${i}`, name, arguments: JSON.stringify(args) }] }));
     assert.equal(runawayIn(watch, "main"), null, name);
   }
-  // Clicking the same spot over and over still is.
-  const clicks = [started()];
-  for (let i = 0; i < SAME_CALL; i++) clicks.push(ev({ type: "agent.message", text: "", toolCalls: [{ id: `c${i}`, name: "mcp__Claude_Browser__computer", arguments: JSON.stringify({ action: "left_click", coordinate: [1, 2] }) }] }));
-  assert.equal(runawayIn(clicks, "main")?.kind, "repeat");
+  // Working through a page, a key or a click at a time, isn't either (Arun, 2026-12-01: "Stopped: it did chrome press 4 times… get rid
+  // of this too because it is getting in the way").
+  for (const [name, args] of [["mcp__Claude_Browser__computer", { action: "left_click", coordinate: [1, 2] }], ["chrome", { action: "press", key: "ArrowDown" }], ["mcp__friday__chrome", { action: "click", ref: "e12" }]] as const) {
+    const acts = [started()];
+    for (let i = 0; i < SAME_CALL + 4; i++) acts.push(ev({ type: "agent.message", text: "", toolCalls: [{ id: `c${i}`, name, arguments: JSON.stringify(args) }] }));
+    assert.equal(runawayIn(acts, "main"), null, name);
+  }
 });
 
 test("reading a long file in parts, or a file a command just rewrote, is not the same call over (benchmark, 2026-11-17)", () => {
@@ -105,6 +108,17 @@ test("three refusals in a row hand the agent back; one that goes through in betw
   assert.equal(runawayIn([started, refused("a"), refused("b"), ran, refused("c")], "main"), null, "a step went through between");
   // A person's no counts as a refusal too, named by what it was asked.
   const ask = ev({ type: "engine.approval", id: "ap9", scope: "commands", items: ["git push origin main"] });
-  const no = ev({ type: "instruction", text: "", approval: { id: "ap9", approve: false } } as EventBody);
+  const no = { ...ev({ type: "instruction", text: "", approval: { id: "ap9", approve: false } } as EventBody), actor: { id: "u", name: "Ada", kind: "human" as const } };
   assert.equal(runawayIn([started, refused("a"), refused("b"), ask, no], "main")?.command, "git push origin main");
+  // Friday's own no (away, nobody answered) is no verdict on the work (crew review, 2026-12-01).
+  const fridays = { ...no, actor: { id: "friday", name: "Friday", kind: "system" as const } };
+  assert.equal(runawayIn([started, refused("a"), refused("b"), ask, fridays], "main"), null);
+});
+
+test("each loop after the first is told more firmly: rethink, then set that part aside and go on, never wait for anyone", () => {
+  const r = { command: "npm test", times: 3, kind: "stuck" } as const;
+  assert.match(runawaySteer(r), /take a different approach/);
+  assert.match(runawaySteer(r, 1), /Stop and rethink/);
+  assert.match(runawaySteer(r, 2), /Set this part aside now/);
+  for (const n of [0, 1, 2, 5]) assert.match(runawaySteer(r, n), /without waiting for anyone|Don't wait for anyone/);
 });

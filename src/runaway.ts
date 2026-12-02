@@ -24,18 +24,16 @@ export const SAME_CALL = 4;
 
 const EDITS = new Set(["edit", "write", "write_file", "edit_file", "apply_patch", "create_file", "delete_file"]);
 /**
- * Looking at a browser page: Friday's own Browser panel (the friday `browser` tool, any of its actions), or another browser tool's
- * read, screenshot, page text, console or network. A page changes without any file here changing (it reloads, the app it shows
- * moves on, a person clicks in the panel), so reading it again is watching it, never a loop (Arun, 2026-11-16: "Stopped: it did
- * browser read 4 times with nothing changed in between ... get rid of this since it is viewing browser panel").
+ * Working on a browser page: Friday's own Browser panel, Friday for Chrome, or any other browser tool, whatever the action. A page
+ * changes without any file here changing (it reloads, the app it shows moves on, a person clicks in it), so reading it again is
+ * watching it, and pressing a key or clicking again is working through it (a list a row at a time, a slow button), never a loop
+ * (Arun, 2026-11-16: "Stopped: it did browser read 4 times with nothing changed in between ... get rid of this since it is viewing
+ * browser panel"; 2026-12-01: "Stopped: it did chrome press 4 times with nothing changed in between ... get rid of this too because
+ * it is getting in the way").
  */
-const watching = (name: string, args: string | undefined) => {
+const watching = (name: string, _args?: string) => {
   const bare = name.replace(/^mcp__.+?__/, "");
-  if (bare === "browser" || /(^|_)browser$/.test(name)) return true;
-  if (!/browser|chrome|playwright|puppeteer|preview/i.test(name)) return false;
-  if (/^(read_page|get_page_text|read_console_messages|read_network_requests|tabs_context\w*|find|screenshot|take_screenshot|snapshot|browser_snapshot|browser_take_screenshot|browser_console_messages|browser_network_requests|wait|browser_wait_for)$/.test(bare)) return true;
-  // The browser tools' one "computer" call: a screenshot, a zoom or a wait only looks.
-  return bare === "computer" && /"action"\s*:\s*"(screenshot|zoom|wait|scroll)"/.test(args ?? "");
+  return bare === "browser" || bare === "chrome" || /(^|_)browser$/.test(name) || /browser|chrome|playwright|puppeteer|preview/i.test(name);
 };
 const norm = (c: string) => c.trim().replace(/\s+/g, " ");
 
@@ -95,7 +93,9 @@ export function runawayIn(events: SessionEvent[], lane: string): Runaway | null 
   for (const e of run) {
     const b = e.body;
     if (b.type === "engine.approval") asked.set(b.id, b.items[0] ?? "");
-    if (b.type === "guard.refused" || (b.type === "instruction" && b.approval && b.approval.approve === false)) {
+    // Friday's own no (the person away, nobody answering in half an hour) is no verdict on the work: only the go-ahead list's never
+    // and a person's no count (crew review, 2026-12-01: three of Friday's stopped a mate as if it kept trying to get round them).
+    if (b.type === "guard.refused" || (b.type === "instruction" && b.approval && b.approval.approve === false && e.actor.kind === "human")) {
       refused += 1;
       const what = b.type === "guard.refused" ? b.item : asked.get(b.approval!.id) || "what it asked";
       if (refused >= REFUSALS) return { command: what, times: refused, kind: "refused" };
@@ -161,7 +161,7 @@ export function runawayIn(events: SessionEvent[], lane: string): Runaway | null 
  * 2026-11-30: "stop putting like random BS in the coding sessions that get in the way of work being done automatically"). Only a
  * loop that carries on after it pauses the run.
  */
-export function runawaySteer(r: Runaway): string {
+export function runawaySteer(r: Runaway, before = 0): string {
   const cmd = r.command.length > 70 ? `${r.command.slice(0, 69)}…` : r.command;
   const what =
     r.kind === "refused"
@@ -173,6 +173,10 @@ export function runawaySteer(r: Runaway): string {
           : r.kind === "repeat"
             ? `did \`${cmd}\` ${r.times} times with nothing changed`
             : `saw \`${cmd}\` fail ${r.times} times`;
+  if (before >= 2)
+    return `[Friday] You ${what}, and it has gone round like this ${before + 1} times this turn. Set this part aside now: note in one line what's blocked and what would unblock it, then carry on with the rest of the task. If nothing else is left, end the turn with what's done and what's still blocked. Don't wait for anyone to tell you to carry on.`;
+  if (before === 1)
+    return `[Friday] You ${what}, again after taking another way. Stop and rethink before the next step: what is actually happening, and what else gets you there (another tool, another page or command, the whole error read through, the docs, a smaller step)? Then do that, without waiting for anyone.`;
   return `[Friday] You ${what}. Don't repeat it: read the last error again, question what you assumed, and take a different approach. Keep going on the task without waiting for anyone.`;
 }
 

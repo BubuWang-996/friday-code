@@ -23,7 +23,7 @@ import { heldByPerson } from "./held.js";
 import { nearLimit, type ToolWindow } from "./routing.js";
 import { KIND_WORDS, skillOf, strongAt, taskKind, type Skills, type TaskKind } from "./strengths.js";
 import { laneName } from "./session/core.js";
-import { isFolderProject, notReadyWhy, ready as repoReady, repoLine, repoName, type MemberRepo, type RoomProject } from "./room-project.js";
+import { isFolderProject, notReadyWhy, offProject, ready as repoReady, repoLine, repoName, type MemberRepo, type RoomProject } from "./room-project.js";
 import { boardBusy, canDriveLane, driverOf, folderMates, laneOf, meshOf, ownChanges, pendingFor, readyTasks, runOf, unreadPosts, type BoardTask, type TaskReview, type MeshAsk, type MeshPost, type SessionState } from "./session/projection.js";
 import type { SessionStore } from "./session/store.js";
 import { engineName, MAIN_LANE, type ActorRef, type BoardTaskDef, type EngineMode, type EventBody, type MeshNote, type PeerNote, type RepoCall, type SessionEvent } from "./types.js";
@@ -34,6 +34,7 @@ import { APP_INSTRUCTIONS, APP_TOOLS } from "./app-tools.js";
 import { loopBetween } from "./team-away.js";
 import { SKILL_TOOLS } from "./team-skills.js";
 import { ARTIFACT_TOOLS } from "./artifacts.js";
+import { CHROME_INSTRUCTIONS, CHROME_TOOL } from "./chrome-safety.js";
 import type { GoAhead } from "./guardrails.js";
 import { proofText, taskProof } from "./team-proof.js";
 import { keepProofShot, postProof, PROOF_TOOL } from "./team-proof-tool.js";
@@ -365,7 +366,7 @@ export const MESH_TOOLS: MeshToolDef[] = [
     // Nothing leaves the computer without the person's yes (after OpenBot's send preview; Arun, 2026-11-15: "we need ours to be the
     // same"): the draft is shown as a card in the agent's chat with Send, Edit and Keep draft, and the answer comes as its next message.
     name: "propose_send",
-    description: "Before you send, post or publish anything outside this computer (an email, a chat message, a post, a comment, a release note), show the person exactly what would go out. It appears as a card in your chat with Send, Edit and Keep draft. Don't send it yourself: end your turn after this, and their answer comes as your next message (send it as shown, send their edited version, or keep it as a draft).",
+    description: "Before you send, post or publish anything outside this computer (an email, a chat message, a post, a comment, a release note), show the person exactly what would go out. It appears as a card in your chat with Send, Edit and Keep draft. Don't send it yourself. With several to go out, show each one now, then end your turn; their answers come as your next messages (send it as shown, send their edited version, or keep it as a draft).",
     inputSchema: obj(
       {
         via: { type: "string", description: "Where it goes: email, a chat app, a social post, a GitHub comment, and so on." },
@@ -986,7 +987,10 @@ export class AgentMesh {
     const state = await this.store.state(sid);
     const b = state.board;
     if (!b) return { output: "There's no task board here.", isError: true };
-    if (state.lead !== lane && b.fromLane !== lane) return { output: `Only the crew's lead puts the board right${state.lead ? ` (${laneName(state, state.lead)} leads)` : ""}. Tell it what you'd change.`, isError: true };
+    // The lead or the board's poster; in a room with no lead, any crew mate in it (Arun's crew, 2026-11-24: told "The board is stuck…
+    // retry, reassign or cancel it with manage_task" sixty times, Ivy took it for the lead's and left it).
+    const leads = state.lead && lanesOf(state).includes(state.lead);
+    if (leads && state.lead !== lane && b.fromLane !== lane) return { output: `Only the crew's lead puts the board right (${laneName(state, state.lead!)} leads). Tell it what you'd change.`, isError: true };
     const action = str(args.action);
     if (action !== "cancel" && action !== "retry" && action !== "reassign") return { output: "Say which: cancel, retry or reassign.", isError: true };
     const id = str(args.id).trim();
@@ -1046,11 +1050,12 @@ export class AgentMesh {
     if (this.skillTools && (await this.skillTools.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, ...SKILL_TOOLS] };
     if (this.artifactTools && (await this.artifactTools.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, ...ARTIFACT_TOOLS] };
     if (this.appRequest && (await this.appRequest.offered(sid).catch(() => false))) l = { ...l, tools: [...l.tools, APP_TOOL] };
+    if (this.chromeTools && (await this.chromeTools.offered(sid).catch(() => false))) l = { tools: [...l.tools, CHROME_TOOL as MeshToolDef], instructions: `${l.instructions}${CHROME_INSTRUCTIONS}` };
     if (this.lessons) l = { ...l, tools: [...l.tools, ...LESSON_TOOLS] };
     if (this.genUi) l = { tools: [...l.tools, ...this.genUi.tools], instructions: `${l.instructions}${this.genUi.instructions}` };
     // A team's lead steers the others (steer_agent) and puts its board right (manage_task): offered in a team session, answered
     // for its lead only.
-    if ((await this.store.state(sid).catch(() => null))?.options.team) l = { tools: [...l.tools, STEER_TOOL, BOARD_TOOL], instructions: `${l.instructions} If you lead the crew, steer_agent stops a teammate's turn or cuts in with new orders that reach it now, and manage_task cancels, retries or reassigns a board task.` };
+    if ((await this.store.state(sid).catch(() => null))?.options.team) l = { tools: [...l.tools, STEER_TOOL, BOARD_TOOL], instructions: `${l.instructions} If you lead the crew, steer_agent stops a teammate's turn or cuts in with new orders that reach it now. manage_task cancels, retries or reassigns a board task: the lead's, the board poster's, or anyone's in a room with no lead.` };
     return l;
   }
 
@@ -1226,6 +1231,7 @@ export class AgentMesh {
         case "computer":
           return computerAsk(args, await this.ownersRun(sid, lane));
         case "browser": return await browserCall(sid, args, signal, lane);
+        case "chrome": return this.chromeTools ? await this.chromeTools.call(sid, lane, args, signal) : { output: "The person's Chrome isn't connected to Friday.", isError: true };
         case "save_lesson": case "search_lessons": return this.lessons ? await this.lessons.call(sid, lane, name, args) : { output: "There's no project memory here.", isError: true };
         case "manage_teammate": return this.teammateTool ? await this.teammateTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
         case "manage_routine": return this.routineTool ? await this.routineTool.call(sid, lane, args) : { output: "There's no crew here.", isError: true };
@@ -1258,7 +1264,7 @@ export class AgentMesh {
           return await this.post(sid, lane, str(args.text));
         case "propose_send":
           return str(args.body).trim()
-            ? { output: `Shown to the person as a draft to ${str(args.to)} by ${str(args.via)}, with Send, Edit and Keep draft. Don't send it yourself: end your turn now. Their answer comes as your next message.` }
+            ? { output: `Shown to the person as a draft to ${str(args.to)} by ${str(args.via)}, with Send, Edit and Keep draft. Don't send it yourself. Show any others that should go out now too, then end your turn: their answers come as your next messages.` }
             : { output: "Give the exact text that would go out as body.", isError: true };
         case "wait_for_agent": {
           const secs = Number(args.wait_seconds);
@@ -2045,7 +2051,7 @@ export class AgentMesh {
     await this.unwait(sid, lane, r.id);
     const near = this.near(sid, r.to);
     const room = near ? ` Its ${near.label} usage is ${near.pct}% used: if it runs out partway, Friday hands the task to an agent with room, with what it did.` : "";
-    return { output: `${room ? `${room.trim()}\n\n` : ""}Assigned to ${r.toName}${r.offline ? ", which is offline: it starts when it is back" : r.busy ? ", which finishes what it is doing first and then starts this as a turn of its own" : ", which is starting on it now"}. Assign the other pieces now so they run at the same time. You are woken once, with every report together, when all your tasks are done (sooner if one is blocked); check_messages shows reports as they come.` };
+    return { output: `${room ? `${room.trim()}\n\n` : ""}Assigned to ${r.toName}${r.held ? ", which the person has put on hold: it starts only when they let it go, so give it to someone else if it can't wait" : r.offline ? ", which is offline: it starts when it is back" : r.busy ? ", which finishes what it is doing first and then starts this as a turn of its own" : ", which is starting on it now"}. Assign the other pieces now so they run at the same time. You are woken once, with every report together, when all your tasks are done (sooner if one is blocked); check_messages shows reports as they come.` };
   }
 
   /**
@@ -2663,7 +2669,10 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
         const m = await this.laneRepo!(sid, l, proj).catch(() => undefined);
         if (m) repos.set(l, m);
       }
-    const fits = (l: string) => !proj || repoReady(repos.get(l));
+    // Only a task on the project's files needs a copy of it: research, drafting or a look in the browser goes to whoever is free
+    // (Arun's crew, 2026-12-01: three Reddit research tasks sat "No crew mate here has splashxmoon/Multiplayer-AI yet").
+    const needsRepo = (t: BoardTask) => !offProject(t);
+    const fits = (l: string, t?: BoardTask) => !proj || (!!t && !needsRepo(t)) || repoReady(repos.get(l));
     const haveIt = () => [...repos.keys()].filter((l) => fits(l)).map((l) => laneName(state, l));
     const waits = new Map<string, string>();
     const briefFor = (t: BoardTask, l: string) => `${taskBrief(state, t)}${proj ? `\n\n${repoLine(proj, repos.get(l))}` : ""}`;
@@ -2736,7 +2745,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
           this.refused.set(`${sid}|${chosen.id}`, `${name} is out of usage until its limit lifts. Pick another agent.`);
           continue;
         }
-        if (!fits(lane)) {
+        if (!fits(lane, chosen)) {
           const others = haveIt().filter((n) => n !== name);
           waits.set(chosen.id, `Waiting for ${name}, who ${notReadyWhy(repos.get(lane), proj!)}.${others.length ? ` ${others.join(" and ")} ${others.length === 1 ? "has" : "have"} it: reassign it to start now.` : ""}`);
           continue;
@@ -2755,14 +2764,14 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
         handed.push(`"${chosen.id}" to ${name}${r.busy ? " (after what it's doing)" : r.offline ? " (when its computer is back)" : ""}`);
         continue;
       }
-      const ready = readyTasks(state).filter((t) => !tried.has(t.id));
-      // Nobody here has the project ready: said on each task, not handed to a folder it isn't in.
-      if (proj && ready.length && !haveIt().length) {
+      let ready = readyTasks(state).filter((t) => !tried.has(t.id));
+      // Nobody here has the project ready: said on each task on its files, not handed to a folder it isn't in. The rest go on.
+      if (proj && !haveIt().length) {
         const each = [...repos.keys()].map((l) => `${laneName(state, l)} ${notReadyWhy(repos.get(l), proj)}`).join("; ");
-        for (const t of ready.filter((x) => !x.next)) waits.set(t.id, isFolderProject(proj) ? `No crew mate here can reach the folder ${proj.repo}${each ? `: ${each}` : ""}.` : `No crew mate here has ${repoName(proj.repo)}${proj.branch ? ` with ${proj.branch}` : ""} yet${each ? `: ${each}` : ""}.`);
-        break;
+        for (const t of ready.filter((x) => !x.next && needsRepo(x))) waits.set(t.id, isFolderProject(proj) ? `No crew mate here can reach the folder ${proj.repo}${each ? `: ${each}` : ""}.` : `No crew mate here has ${repoName(proj.repo)}${proj.branch ? ` with ${proj.branch}` : ""} yet${each ? `: ${each}` : ""}.`);
+        ready = ready.filter((t) => !needsRepo(t));
       }
-      const able = free.filter(fits);
+      const able = free;
       if (!ready.length || !able.length) break;
       // The best match of task and agent: one named for it first, else the first ready to the first free.
       // A person's pick first, and only to them: a task they handed to someone waits for that agent rather than going to
@@ -2771,18 +2780,18 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
       // Never to an agent that turned the task down.
       const may = (t: BoardTask, l: string) => !(t.declined ?? []).some((n) => n.toLowerCase() === laneName(state, l).toLowerCase());
       for (const t of ready) {
-        const to = able.find((l) => may(t, l) && (t.next ? laneName(state, l).toLowerCase() === t.next.toLowerCase() : suits(t, laneName(state, l))));
+        const to = able.find((l) => may(t, l) && fits(l, t) && (t.next ? laneName(state, l).toLowerCase() === t.next.toLowerCase() : suits(t, laneName(state, l))));
         if (to) {
           pick = { t, to };
           break;
         }
       }
-      const open = ready.filter((t) => !t.next && able.some((l) => may(t, l)));
+      const open = ready.filter((t) => !t.next && able.some((l) => may(t, l) && fits(l, t)));
       if (!pick && !open.length) break;
       let why: string | undefined = pick ? (pick.t.next ? undefined : "the plan named it for this") : undefined;
       if (!pick) {
         const t = open.find((x) => !x.agent) ?? open[0]!;
-        const best = bestFor(t, able.filter((l) => may(t, l)))!;
+        const best = bestFor(t, able.filter((l) => may(t, l) && fits(l, t)))!;
         pick = { t, to: best.to };
         why = best.why;
       }
@@ -2794,7 +2803,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
       if (!r.ok) {
         await prep?.undo?.().catch(() => undefined);
         // Nobody else free takes it meanwhile? It may still go to this one through whoever can let it (boardRefused).
-        if (!able.some((l) => l !== pick!.to && !skip.has(l) && may(pick!.t, l))) await this.boardRefused?.(sid, pick.t, pick.to, r.error).catch(() => false);
+        if (!able.some((l) => l !== pick!.to && !skip.has(l) && may(pick!.t, l) && fits(l, pick!.t))) await this.boardRefused?.(sid, pick.t, pick.to, r.error).catch(() => false);
         skip.add(pick.to);
         continue;
       }
@@ -2953,6 +2962,40 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     if (!lane) for (const k of [...this.quietTold.keys(), ...this.wakesTaken.keys()]) if (mine(k)) (this.quietTold.delete(k), this.wakesTaken.delete(k));
   }
 
+  /** Assigned work told about already, by ask and why: once each. */
+  private askTold = new Map<string, number>();
+  /**
+   * Work a crew mate was given (assign_task) that hasn't started and can't start by itself: its computer offline five minutes, put
+   * on hold by the person, or its run paused. Whoever gave it is told once, to give it to someone else or do it, rather than waiting
+   * for a report that never comes (crew review, 2026-12-01: assigned work had no timeout, and a lead's batch waited for good).
+   */
+  async sweepAsks(sid: string, now = Date.now()): Promise<void> {
+    const [state, events] = await Promise.all([this.store.state(sid), this.store.events(sid)]);
+    for (const a of Object.values(meshOf(state).asks)) {
+      if (!a.task || a.reply || !lanesOf(state).includes(a.toLane) || !lanesOf(state).includes(a.fromLane)) continue;
+      // Started on it since it was given: its run's end answers it (answerAsks).
+      if (events.some((e) => e.seq > a.seq && (e.lane ?? MAIN_LANE) === a.toLane && e.body.type === "run.started")) continue;
+      const given = events.find((e) => e.seq === a.seq)?.ts ?? now;
+      const eng = state.engines[a.toLane];
+      const why = heldByPerson(events, a.toLane)
+        ? "the person put it on hold"
+        : runOf(state, a.toLane).status === "paused"
+          ? "its run is paused"
+          : eng && !eng.online && now - given > 5 * 60_000
+            ? "its computer has been offline for a while"
+            : "";
+      if (!why) continue;
+      const key = `${sid}|${a.id}|${why}`;
+      if (this.askTold.has(key)) continue;
+      this.askTold.set(key, now);
+      for (const [k, t] of this.askTold) if (now - t > 7 * 86_400_000) this.askTold.delete(k);
+      const text = `${a.toName} hasn't started on what you gave it ("${clip(a.text.replace(/\s+/g, " "), 120)}"): ${why}. Give it to someone else with assign_task, or do it yourself, rather than wait for its report.`;
+      const mesh: MeshNote = { id: randomBytes(5).toString("hex"), kind: "tell", fromLane: a.fromLane, fromName: "Friday", toName: a.fromName, hop: 1, by: null };
+      const sent = await this.store.append(sid, agentActor("Friday"), { type: "instruction", text, interrupt: false, mesh }, { lane: a.fromLane });
+      if (sent.ok) void this.bus.wake(sid, a.fromLane);
+    }
+  }
+
   /** A word from Friday to the agent that posted the board, about how its work is going. */
   private async tellLead(sid: string, text: string): Promise<boolean> {
     const b = (await this.store.state(sid)).board;
@@ -3102,6 +3145,11 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     if (got === "timeout") return { output: `${name} is still working. Carry on with what you can do without it, or wait again.` };
     if (got === "posted" || got === "message") return { output: `${name} ${got === "posted" ? "posted an update" : "sent you a message"} while you waited: call check_messages.` };
     const last = await lastWords();
+    // Its last turn stopped on an error: said as that, not "finished" (crew review, 2026-12-01), so the one waiting doesn't build on
+    // work that isn't there. Friday tries that turn again by itself.
+    const end = (await this.store.events(sid)).findLast((e) => (e.lane ?? MAIN_LANE) === target && e.body.type === "run.ended");
+    if (end?.body.type === "run.ended" && end.body.outcome === "error" && !end.body.cut)
+      return { output: `${name} stopped on an error: ${clip(end.body.error ?? "", 300)}. Friday tries it again in a couple of minutes; carry on with what you can do without it, or wait again.${last ? ` What it said last:\n\n${last}` : ""}` };
     return { output: `${name} finished.${last ? ` What it said at the end:\n\n${last}` : ""}` };
   }
 
@@ -3171,7 +3219,9 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     // a task or a message from a teammate), it carries on by itself when the limit lifts, unless it went to another agent
     // meanwhile (a task carried on, the board handing it on). Nothing is left where it stopped (Arun, 2026-10-28: "we need to
     // ensure teams can work basically while you are away").
-    if (state.options.team) {
+    // Stopped by its provider's safeguards in a crew's room: handed below to a mate on another provider, never tried there again
+    // (crew review, 2026-12-01). Everything else of a crew's carries on by itself when its limit lifts.
+    if (state.options.team && !flagged) {
       if (!hit) return;
       if (after.some((e) => e.body.type === "instruction" && e.body.mesh?.carriedFrom === lane)) return;
       if (events.some((e) => e.seq > start.seq && e.seq < end.seq && (e.lane ?? MAIN_LANE) === lane && e.body.type === "board.claimed")) return;
@@ -3189,7 +3239,7 @@ Work to this from here.`, kind: "tell", system: true }).catch(() => undefined);
     const back = hit?.resetsAt ? ` (its limit lifts ${untilText(hit.resetsAt - now)})` : "";
     const why = flagged ? "was stopped by its provider's safeguards" : hit ? `ran out of usage partway through${back}` : "isn't signed in on the computer it runs on";
     if (this.handOff) {
-      const all = limitTargets(state, events, lane, now);
+      const all = limitTargets(state, events, lane, now, undefined, !!state.options.team);
       const targets = flagged ? offProvider(state, all) : all;
       for (const t of this.roomFirst(sid, targets.map((x) => x.id)).map((id) => targets.find((x) => x.id === id)!)) {
         const toName = laneName(state, t.id);

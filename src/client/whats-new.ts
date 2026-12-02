@@ -23,21 +23,21 @@ export interface WhatsNewNotes {
 }
 
 /** The drawings a bento tile can show (whats-new-bento.tsx); a release with something new to show adds one. */
-export type BentoArt = "takes" | "artifact" | "sandbox" | "wakes" | "definition";
+export type BentoArt = "room" | "chrome" | "accounts" | "handoff" | "liveline";
 
 export const WHATS_NEW: WhatsNewNotes = {
-  version: "0.4.9",
-  title: "Agents that show their work",
-  summary: "Mockups and pages in the chat, live artifacts from your crew, and sessions in a Docker sandbox.",
+  version: "0.4.10",
+  title: "Your crew, calmer and in your Chrome",
+  summary: "Calmer crew rooms, crew mates working in your own Chrome, and coding tools shown by account.",
   bento: {
-    headline: "Agents that show their work.",
-    also: ["Several repos in one session", "A session in its own window", "Full access, no Auto mode", "Tool hooks in the terminal"],
+    headline: "Your crew, calmer and in your Chrome.",
+    also: ["Memory crash on launch fixed", "Windows and Linux drawers fixed", "Account emails on the usage card", "A simpler room list"],
     tiles: [
-      { art: "takes", title: "Show anything in the chat", line: "Mockups, pages and files as they are, opened big in the Canvas." },
-      { art: "artifact", title: "Live artifacts from your crew", line: "Written in place as you watch." },
-      { art: "sandbox", title: "Docker sandboxes", line: "A container with only its folders." },
-      { art: "wakes", title: "Crew mates wake on events", line: "An issue, a page, a file or an email." },
-      { art: "definition", title: "Go to definition", line: "⌘-click a name in any file or diff." },
+      { art: "room", title: "Calmer crew rooms", line: "One face per run of replies, live status up top, and Seen by." },
+      { art: "chrome", title: "Your crew in your Chrome", line: "Mates work in one tab together." },
+      { art: "accounts", title: "Coding tools by account", line: "Email, plan, what's left, the reset." },
+      { art: "handoff", title: "Hand a reply to a mate", line: "@-named, with the reply quoted." },
+      { art: "liveline", title: "See what each mate is on", line: "The step, and for how long." },
     ],
   },
 };
